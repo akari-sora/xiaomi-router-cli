@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xiaomi-router-cli"
+version = "0.5.0"
+description = "CLI and stdio MCP server for Xiaomi routers (MiWiFi / LuCI web API): status, mesh, devices, WAN, Wi-Fi, port forwarding, DHCP reservations, UPnP, reboot"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Akari Sora"}]
+requires-python = ">=3.8"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+    "Topic :: System :: Networking",
+]
+
+[project.scripts]
+xiaomi-router = "xiaomi_router.cli:main"
+xr = "xiaomi_router.cli:main"
+
+[tool.setuptools]
+packages = ["xiaomi_router"]

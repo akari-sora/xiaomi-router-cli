@@ -1,0 +1,50 @@
+06:13:20.000000 02:00:00:00:10:01 > 01:80:c2:00:00:0e, ethertype LLDP (0x88cc), length 72: LLDP, length 58
+	Chassis ID TLV (1), length 7
+	  Subtype MAC address (4): 02:00:00:00:10:01
+	Port ID TLV (2), length 9
+	  Subtype Interface Name (5): ge-0/0/1
+	Time to Live TLV (3), length 2: TTL 120s
+	System Name TLV (5), length 10: edge-sw-01
+	Port Description TLV (4), length 18: uplink to customer
+	End TLV (0), length 0
+06:13:21.000000 02:00:00:00:11:01 > 01:00:0c:cc:cc:cc, 802.3, length 66: LLC, dsap SNAP (0xaa) Individual, ssap SNAP (0xaa) Command, ctrl 0x03: oui Cisco (0x00000c), pid CDP (0x2000), length 58: CDPv2, ttl: 180s, checksum: 0x86db (unverified), length 58
+	Device-ID (0x01), value length: 10 bytes: 'switch-cdp'
+	Port-ID (0x03), value length: 18 bytes: 'GigabitEthernet0/1'
+	Platform (0x06), value length: 14 bytes: 'cisco WS-C2960'
+06:13:22.000000 02:00:00:00:12:01 > 01:80:c2:00:00:00, 802.3, length 39: LLC, dsap STP (0x42) Individual, ssap STP (0x42) Command, ctrl 0x03: STP 802.1w, Rapid STP, Flags [Learn, Forward], bridge-id 8000.02:00:00:00:12:01.8001, length 36
+	message-age 1.00s, max-age 20.00s, hello-time 2.00s, forwarding-delay 15.00s
+	root-id 8000.02:00:00:00:12:00, root-pathcost 4, port-role Designated
+06:13:23.000000 02:00:00:00:20:01 > ff:ff:ff:ff:ff:ff, ethertype IPv4 (0x0800), length 318: (tos 0x0, ttl 64, id 1, offset 0, flags [none], proto UDP (17), length 304)
+    0.0.0.0.68 > 255.255.255.255.67: BOOTP/DHCP, Request from 02:00:00:00:20:01, length 276, xid 0x1234, Flags [Broadcast]
+	  Client-Ethernet-Address 02:00:00:00:20:01
+	  Vendor-rfc1048 Extensions
+	    Magic Cookie 0x63825363
+	    DHCP-Message (53), length 1: Discover
+	    Hostname (12), length 11: "device-0001"
+	    Vendor-Class (60), length 12: "udhcp 1.23.2"
+	    Parameter-Request (55), length 3: 
+	      Subnet-Mask (1), Default-Gateway (3), Domain-Name-Server (6)
+06:13:24.000000 02:00:00:00:30:01 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 60: Ethernet (len 6), IPv4 (len 4), Announcement who-has 192.0.2.10 tell 192.0.2.10, length 46
+06:13:25.000000 02:00:00:00:30:02 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 60: Ethernet (len 6), IPv4 (len 4), Request who-has 192.0.2.1 tell 192.0.2.11, length 46
+06:13:26.000000 02:00:00:00:40:01 > ff:ff:ff:ff:ff:ff, ethertype Unknown (0xfffa), length 60: 
+	0x0000:  0102 0304 0000 0000 0000 0000 0000 0000  ................
+	0x0010:  0000 0000 0000 0000 0000 0000 0000 0000  ................
+	0x0020:  0000 0000 0000 0000 0000 0000 0000       ..............
+06:13:27.000000 02:00:00:00:40:01 > ff:ff:ff:ff:ff:ff, ethertype Unknown (0xfffa), length 60: 
+	0x0000:  0102 0304 0000 0000 0000 0000 0000 0000  ................
+	0x0010:  0000 0000 0000 0000 0000 0000 0000 0000  ................
+	0x0020:  0000 0000 0000 0000 0000 0000 0000       ..............
+06:13:28.000000 02:00:00:00:40:01 > ff:ff:ff:ff:ff:ff, ethertype Unknown (0xfffa), length 60: 
+	0x0000:  0102 0304 0000 0000 0000 0000 0000 0000  ................
+	0x0010:  0000 0000 0000 0000 0000 0000 0000 0000  ................
+	0x0020:  0000 0000 0000 0000 0000 0000 0000       ..............
+06:13:29.000000 02:00:00:00:50:01 > ff:ff:ff:ff:ff:ff, 802.3, length 46: LLC, dsap Null (0x00) Individual, ssap Null (0x00) Response, ctrl 0xaf: Unnumbered, xid, Flags [Response], length 46: 01 00
+06:13:30.000000 02:00:00:00:13:01 > 01:00:5e:7f:ff:fa, ethertype IPv4 (0x0800), length 307: (tos 0x0, ttl 64, id 1, offset 0, flags [none], proto UDP (17), length 293)
+    192.0.2.20.1900 > 239.255.255.250.1900: UDP, length 265
+06:13:31.000000 02:00:00:00:14:01 > 01:00:5e:00:00:fb, ethertype IPv4 (0x0800), length 147: (tos 0x0, ttl 64, id 1, offset 0, flags [none], proto UDP (17), length 133)
+    192.0.2.30.5353 > 224.0.0.251.5353: 0*- [0q] 2/0/0 _http._tcp.local. PTR printer-0001._http._tcp.local., printer-0001.local. (Cache flush) A 192.0.2.30 (105)
+06:13:32.000000 02:00:00:00:60:01 > ff:ff:ff:ff:ff:ff, ethertype PPPoE D (0x8863), length 30: PPPoE PADI [Service-Name] [Host-Uniq 0x0001]
+06:13:33.000000 00:30:88:00:00:01 > 02:00:00:00:60:01, ethertype PPPoE D (0x8863), length 43: PPPoE PADO [Service-Name] [AC-Name "bras-demo"] [AC-Cookie 0x1234]
+06:13:34.000000 02:00:00:00:30:03 > ff:ff:ff:ff:ff:ff, ethertype 802.1Q (0x8100), length 64: vlan 10, p 0, ethertype ARP (0x0806), Ethernet (len 6), IPv4 (len 4), Request who-has 198.51.100.1 tell 198.51.100.2, length 46
+06:13:35.000000 02:00:00:00:70:01 > 33:33:00:00:00:01, ethertype IPv6 (0x86dd), length 70: (hlim 255, next-header ICMPv6 (58) payload length: 16) fe80::1 > ff02::1: [icmp6 sum ok] ICMP6, router advertisement, length 16
+	hop limit 64, Flags [none], pref medium, router lifetime 1800s, reachable time 0ms, retrans timer 0ms

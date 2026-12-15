@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Demo only: the real `xiaomi-router` against demo_router.py (the test suite's fake MiWiFi router, invented data)
+listening on 127.0.0.1. The simulated address is printed as the Xiaomi factory default, 192.168.31.1.
+`where` gets canned macOS route / ARP answers and asks the simulated router; commands that would probe this host's
+real network (`where --probe`, `scan`, `listen`, `modem`, `oui update`, and `mcp`, which offers them) are refused."""
+import os
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+sys.path.insert(0, REPO)
+PORT = os.environ.get("DEMO_PORT", "18031")
+os.environ.setdefault("XIAOMI_ROUTER_URL", "http://127.0.0.1:" + PORT)
+os.environ.setdefault("XIAOMI_ROUTER_CONFIG_DIR", os.path.join(os.environ.get("DEMO_HOME", "/tmp"), "config"))
+
+argv = sys.argv[1:]
+if {"--probe", "scan", "listen", "modem", "mcp"} & set(argv) or {"oui", "update"} <= set(argv):
+    sys.exit("demo: this command would use the real network; the demo only talks to the simulated router")
+
+
+class Shown:
+    """stdout/stderr that rewrite the simulated address; everything else (isatty, fileno, ...) passes through."""
+    def __init__(self, f):
+        self._f = f
+
+    def write(self, s):
+        return self._f.write(s.replace("127.0.0.1:" + PORT, "192.168.31.1"))
+
+    def __getattr__(self, name):
+        return getattr(self._f, name)
+
+
+sys.stdout, sys.stderr = Shown(sys.stdout), Shown(sys.stderr)
+from xiaomi_router import discover, netid, oui  # noqa: E402
+from xiaomi_router.cli import main  # noqa: E402
+from xiaomi_router.client import Router  # noqa: E402
+
+CANNED = {("route", "-n", "get", "default"): "   route to: default\ndestination: default\n    gateway: 192.168.31.1\n"
+                                             "  interface: en0\n",
+          ("arp", "-n", "192.168.31.1"): "? (192.168.31.1) at 02:00:00:00:00:01 on en0 ifscope [ethernet]\n",
+          ("arp", "-an"): "? (192.168.31.1) at 02:00:00:00:00:01 on en0 ifscope [ethernet]\n"
+                          "? (192.168.31.20) at 02:00:00:00:00:20 on en0 ifscope [ethernet]\n"}
+discover.PLATFORM = "darwin"
+discover.run_command = lambda cmd: CANNED.get(tuple(cmd), "")
+discover._gateway_router = lambda ip, timeout: Router("http://127.0.0.1:" + PORT, timeout)
+
+
+def no_network(*args, **kwargs):
+    raise OSError("demo: no real network")
+
+
+netid.http_get = netid.udp_query = netid.run_capture = oui.fetch = no_network  # a second fence behind the check above
+
+sys.exit(main())
