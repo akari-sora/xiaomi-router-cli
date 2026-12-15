@@ -48,7 +48,7 @@
 直接用原始碼（不必安裝）：
 
 ```sh
-git clone git@gitlab.com:aa22396584/xiaomi-router-cli.git ~/xiaomi-router-cli
+git clone https://gitlab.com/aa22396584/xiaomi-router-cli.git ~/xiaomi-router-cli
 ~/xiaomi-router-cli/bin/xiaomi-router status       # bin/xr 是短別名
 ```
 

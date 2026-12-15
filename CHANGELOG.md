@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-15
+
+Release notes: [docs/releases/0.5.1.md](docs/releases/0.5.1.md).
+
+- Docs: the install step clones over HTTPS (`git clone https://gitlab.com/aa22396584/xiaomi-router-cli.git`), so it
+  works without a GitLab account or SSH key (README in English, 繁體中文 and 简体中文). No code changes.
+- Tests: example addresses in the test fixtures changed (fake router DHCP pool .110-.199, examples .35 and .78).
+
 ## 0.5.0 - 2026-12-15
 
 Release notes: [docs/releases/0.5.0.md](docs/releases/0.5.0.md).

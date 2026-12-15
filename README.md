@@ -55,7 +55,7 @@ restart, waits for your yes, applies with `--yes` and reports `verified`. Skills
 From a checkout (nothing to install):
 
 ```sh
-git clone git@gitlab.com:aa22396584/xiaomi-router-cli.git ~/xiaomi-router-cli
+git clone https://gitlab.com/aa22396584/xiaomi-router-cli.git ~/xiaomi-router-cli
 ~/xiaomi-router-cli/bin/xiaomi-router status       # bin/xr is a short alias
 ```
 
