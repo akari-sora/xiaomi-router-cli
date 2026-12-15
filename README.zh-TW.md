@@ -108,6 +108,7 @@ xiaomi-router --json dhcp list       # 任何指令都能加 --json 取得機器
 | `api ENDPOINT [KEY=VALUE ...] [--i-know-this-is-read-only]` | 唯讀直通：用 session GET 一個已知的唯讀端點（`api/MODULE/METHOD`），回覆裡的秘密全部遮蔽；其他端點在送出前就拒絕 | 是 |
 | `diag export FILE` | 把 17 個唯讀端點的遮蔽後 JSON 快照寫進新檔（600），給技術支援用 | 是 |
 | `firmware [check]` | 有沒有新韌體（`xqsystem/check_rom_update`）；絕不升級 | 是 |
+| `audit` / `audit fix [--only ITEMS] [--block MAC]` / `audit --notify-url-file F [--watch SECONDS]` | 唯讀安全檢查，每項一個 PASS / WARN / FAIL / SKIP：Wi-Fi 晶片（依硬體代碼查表）、韌體、UPnP、埠轉發、Wi-Fi 加密、沒標籤也沒保留的裝置、WAN 埠角色；`fix` 關 UPnP 並封鎖你指名的裝置（計畫、確認、驗證）；`--notify-url-file` 把新狀況送到 webhook。見[安全檢查](#安全檢查audit) | 是 |
 | `led [status]` / `led on` / `led off` | 路由器的指示燈 | 是 |
 | `block MAC` / `unblock MAC` / `block [list]` | 封鎖或恢復某台裝置的上網（它仍在區網內）；這台主機自己的 MAC 與 Mesh 節點會被拒絕 | 是 |
 | `admin-password set --new-password-file F` | 規劃更改管理員密碼；這一版**只能 `--dry-run`**（網頁組請求的方式不明） | - |
@@ -239,6 +240,34 @@ xiaomi-router modem                  # 這台主機連得到數據機的管理�
 - `modem` 試連 192.168.100.1、192.168.1.1、192.168.0.1、10.0.0.138、192.168.1.254（這台主機有直接路由時等 2 秒，要經預設閘道時只等 0.6 秒），只讀網頁標題與 `Server`。橋接數據機的管理位址在它與路由器之間那條線上：它會印出 macOS 與 Linux 上加入、移除該子網暫時位址的指令，讓你在那個網段上自己執行。
 - 為找到的東西加標籤（`label MAC NAME`）：`where --arp`、`listen`、`scan` 都會顯示。RN06 原廠機在 `units` 會有 `wan_mac_guess`（44:F7:70:70 加上設定用 Wi-Fi 名稱結尾的 4 個十六進位字：只在兩台上看過，是推測）；為那個 MAC 加標籤，就能在 ISP 那端認出這台。
 
+## 安全檢查（audit）
+
+`audit` 讀路由器的設定，回報安全狀態與對外暴露，每項一行：PASS、WARN、FAIL 或 SKIP，附證據與提示。它什麼都不改。有任何一項 FAIL 時結束碼為 1。讀取失敗、或回覆裡沒有該項要讀的欄位，一律是 SKIP，絕不會是 PASS。
+
+```sh
+xiaomi-router audit                  # 唯讀報告
+xiaomi-router --json audit           # items[] {id, status, title, hint, evidence}、summary、scope
+xiaomi-router audit fix --dry-run    # `audit fix` 會改什麼
+xiaomi-router audit fix --block 02:00:00:00:00:31   # 關 UPnP、封鎖一台不明裝置：計畫、確認、驗證
+xiaomi-router audit --notify-url-file ~/.config/xiaomi-router/hook.url --watch 600   # 有新狀況時通知（網址放在 600 的檔案）
+```
+
+| 項目 | PASS | WARN / FAIL | SKIP |
+|---|---|---|---|
+| `wifi_chip` | 表裡每台機器都是非 MediaTek 的 Wi-Fi 晶片 | WARN：有一台是 MediaTek Wi-Fi 晶片（見下） | 有一台的硬體代碼不在表裡 |
+| `firmware` | 主路由器說沒有更新 | WARN：有更新（請在路由器頁面安裝；本工具絕不升級） | 路由器沒回答 |
+| `upnp` | UPnP 關閉 | WARN：開著，列出區網裝置開的對應 | 讀取失敗 |
+| `port_forwards` | 沒有規則 | WARN：每條把區網主機開到外面的規則 | 讀取失敗 |
+| `wifi_security` | 每個開著的網路都是 WPA2 或 WPA3 | WARN：WPA / WPA2 混合或只有 WPA；FAIL：開放或 WEP | 不認得的加密值 |
+| `unknown_devices` | 每台上線裝置都有標籤（`label`）或 DHCP 保留 | WARN：其餘的，附 MAC、廠商、名稱與節點 | 讀取失敗 |
+| `wan` | WAN 埠角色與線路相符 | WARN：固定 IP 線路上開著 WAN/LAN 自動偵測 | 不是路由器模式，或讀不到 WAN 類型 |
+
+- **`wifi_chip` 是查表，不是探測。** 用每台機器的硬體代碼（取自公開的 `init_info` 與 `topo_graph`）查一張每列都附來源的小表：BE3600 系列（RD15、RD16、RN06）是 Qualcomm（IPQ5312 加 QCN6402）。不在表裡的代碼是 SKIP，絕不會是 PASS；讀不到衛星時整項也是 SKIP。MediaTek 的列是 WARN：2026 年 12 月公開的 MediaTek `mt_wifi` 驅動程式漏洞只能靠韌體更新修補，據報 Wi-Fi 設定（關 WPS、WPA3、PMF）擋不住。其他型號可在設定目錄的 `chips.json` 加列（欄位相同：`vendor`、`wifi_gen`、`chips`、`source`（打得開的 http(s) 網址）、`retrieved`）；缺欄位的列會被忽略，並在報告中列出。
+- **範圍**：只看設定狀態與對外暴露。不偵測攻擊或入侵，也不讀 WPS（CLI 讀的端點沒有回報它）。衛星的韌體版本在路由器有回報時才會列出（BE3600 2.0.83 不回報），而且路由器只替主路由器回答更新檢查。
+- **`audit fix`** 只組合 CLI 既有的寫入：確認前先列出每一項的計畫（TARGET UNIT 與請求），會被拒絕的寫入在此時就拒絕，什麼都不送；確認一次後，每項照原指令送出並讀回，遇到第一個失敗或未驗證就停：`upnp` 為 WARN 時 `upnp off`，以及每個 `--block MAC`（必須是此刻的不明裝置，否則在送出任何東西前就拒絕）各做一次 `block MAC`。不會封鎖你沒指名的裝置，也絕不改韌體、Wi-Fi 加密、埠轉發或 WAN 埠：這些項目只印出該怎麼做。`--only upnp,unknown_devices` 可限縮。套用後會再跑一次檢查。
+- **`--notify-url-file F`**：跟上次比，有未標籤也未保留的裝置上線、或有項目變成 FAIL 時，POST JSON（`new_unknown_devices`、`new_fail`、`summary`）。第一次只記錄基準、不送；狀態（`audit-state.json`，600，每台路由器一份）只在送成功後才更新。`--watch SECONDS`（至少 10）重複執行直到中斷。網址只從擁有者才能讀的檔案（600：webhook 網址通常含 token）讀取，絕不放在命令列，也絕不印出或存檔；不跟隨轉址（視為送出失敗）。`--json` 搭配 `--watch` 時每輪印一個 JSON 物件。session 過期時以結束碼 4 結束（不會自己再登入）；第一輪失敗就直接結束，之後讀取或送出失敗則下一輪再試。
+- MCP：`audit` 工具是 READ，只跑報告；`audit fix` 只有 CLI 有。
+
 ## 用 CLI 快速設定
 
 `init` 是路由器第一次設定精靈的終端機版，對象是原廠狀態的機器（`init status` 顯示 `factory` 與精靈提供的模式；`candidates` 找附近的機器）。密碼只從**檔案**（權限 600）讀取，絕不放在參數。輸入照精靈自己的規則：管理員密碼 10-63 個可列印 ASCII 字元、不含空白，大寫、小寫、數字、符號至少三種；Wi-Fi 密碼 8-63 個可列印 ASCII 字元、不含空白（機器回報 `complexPwd` 或 `wifi_complexPwd` 為 1 時要 10 個以上且至少三種）；Wi-Fi 名稱最多 28 位元組；國家必須在機器的清單裡（`xqsystem/country_code`）。已設定過的路由器會被拒絕；`--force-reinit` 也會被拒絕（最後一個呼叫用原廠密碼當舊密碼加密新密碼）：請改為恢復原廠。每個呼叫都先列計畫（`--dry-run` 逐項顯示，秘密已遮蔽）。
@@ -320,6 +349,8 @@ xiaomi-router init mesh-node --main mainrouter          # 由主路由加入這�
 | `login-refused.json` | 被拒絕或沒有回覆的密碼指紋；擋住自動重試 |
 | `labels.json` | 本機標籤 `{MAC: 名稱}`（600），由 `label` 寫入 |
 | `cache/oui.tsv` | IEEE MAC 登記表（600），由 `oui update` 寫入 |
+| `chips.json` | 選用：`audit` Wi-Fi 晶片表的額外列，以硬體代碼為鍵（每列附來源網址） |
+| `audit-state.json` | `audit --notify-url-file` 上次看到的狀況，每台路由器一份（600）：不明 MAC 與 FAIL 項目，絕不含網址 |
 | `login.lock` | 登入用的鎖檔案 |
 | `routers/<host>.unit`、`admin.unit` | 存好的密碼、鑰匙圈項目或 session 屬於哪台機器（`routerId`） |
 | `routers/<host>.lan` | 迴路位址（埠轉發）背後那台機器的區網位址（來自 `init` 最後一個呼叫的回覆、`lan set`，或用過且成功的 `--host-header`），附上那台機器的 routerId 以及是否有回應／已驗證；只用於 `--host-header` 建議的文字，絕不用於帳密判斷 |
@@ -381,7 +412,7 @@ JSON-RPC 2.0 over stdio，每行一則訊息；stdout 只有協定內容。每�
 - **寫入先計畫、再確認、最後讀回**：衝突在送出任何東西之前就停下；讀回比對整張表的前後，連帶改到其他項目的寫入會是 `NOT VERIFIED`。送出請求後才失敗的寫入會回報 `applied: true`，不會被重複套用。
 - **輸出沒有秘密**：Wi-Fi 與 PPPoE 密碼絕不顯示，session token 不離開 token 檔，存好的密碼不印、不寫 log、不放命令列；路由器傳來的文字在顯示前會去掉控制字元。
 - **沒有恢復原廠、關機、升級；`api` 只讀**：`api` 只送已知的唯讀端點（其他端點要加 `--i-know-this-is-read-only`、不能帶參數，而且絕不送 `login`：登入嘗試會累計到鎖定），回覆裡的秘密一律遮蔽。`portfwd rm` 絕不送 port 0（韌體會因此刪光所有規則）。
-- **只限區網**：對路由器的請求不用代理、不跟隨轉址；MCP 伺服器的路由器位址在啟動時固定。`where --probe`、`scan`、`modem` 只讀網頁標題、`Server` 標頭與 UPnP 描述，不帶帳密。唯一對網際網路的請求是 `oui update`（standards-oui.ieee.org，HTTPS）。
+- **只限區網**：對路由器的請求不用代理、不跟隨轉址；MCP 伺服器的路由器位址在啟動時固定。`where --probe`、`scan`、`modem` 只讀網頁標題、`Server` 標頭與 UPnP 描述，不帶帳密。唯一對網際網路的請求是 `oui update`（standards-oui.ieee.org，HTTPS）；`audit --notify-url-file` 只送到你給的網址。
 
 ## 代理技能
 

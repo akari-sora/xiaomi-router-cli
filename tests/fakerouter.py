@@ -98,6 +98,7 @@ class FakeRouter:
                     "            [\"mlo\"]     : 8,\n            [\"iot\"]     : 9\n        };\n"
                     "$.get('/cgi-bin/luci/;stok=%(stok)s/api/misystem/devicelist', {mlo: 1})</script>"}
         self.rom = "2.0.83"
+        self.hw, self.leaf_hw = "RN06", "RN06"  # init_info / topo_graph hardware codes
         self.wizard_forms = []  # forms received by the wizard's final call
         self.factory_password = "admin"  # what the wizard's login (init=1) of a factory unit accepts
         self.factory_logins = []  # the params of those logins
@@ -374,7 +375,7 @@ class FakeRouter:
 
     # --- public ----------------------------------------------------------------
     def _init_info(self):
-        d = {"code": 0, "hardware": "RN06", "romversion": self.rom, "routername": "Xiaomi_TEST",
+        d = {"code": 0, "hardware": self.hw, "romversion": self.rom, "routername": "Xiaomi_TEST",
              "displayName": "Xiaomi Router BE3600", "model": "xiaomi.router.rn06", "countrycode": "TW",
              "language": "en", "inited": self.inited, "bound": 0, "id": "00000/TEST00000",
              "routerId": self.router_id, "isSupportMesh": 1, "support160M": 1, "showPrivacy": 1}
@@ -392,10 +393,10 @@ class FakeRouter:
 
     def _topo(self):
         leaf = lambda ip, name, link, n: {"ssid": base64.b64encode(SSID.encode()).decode(), "ip": ip, "name": name,
-                                          "hardware": "RN06", "mode": 1, "link_type": link, "onlines": n,
+                                          "hardware": self.leaf_hw, "mode": 1, "link_type": link, "onlines": n,
                                           "signal": 2, "locale": "default", "version": self.leaf_version}
         return {"code": 0, "show": 1, "graph": {"ssid": SSID, "ip": "192.168.31.1", "name": "Xiaomi_TEST",
-                                                "hardware": "RN06", "mode": 0, "locale": "Home", "onlines": "2",
+                                                "hardware": self.hw, "mode": 0, "locale": "Home", "onlines": "2",
                                                 "leafs": ([leaf("192.168.31.2", "mesh_node_0001", "wireless", 5),
                                                            leaf("192.168.31.3", "mesh_node_0002", "wired", 2)]
                                                           if self.leaves else []) +

@@ -8,7 +8,7 @@ import os
 import sys
 import traceback
 
-from . import __version__, admin, client, commands, discover, netid, oui
+from . import __version__, admin, audit, client, commands, discover, netid, oui
 from .client import Router
 from .errors import RouterError, UsageError, set_no_input
 
@@ -85,6 +85,9 @@ COMMANDS = {
                                   "apply at once unless --no-apply; applying restarts the router firewall, "
                                   "connections drop for about 20 s)"),
     "dhcp": (commands.dhcp, "DHCP reservations: list | add MAC IP [--name NAME] | rm MAC"),
+    "audit": (audit.audit, "read-only security-posture check: Wi-Fi chip lookup, firmware, UPnP, port forwards, Wi-Fi "
+                           "security, unknown devices, WAN port | fix [--only ITEMS] [--block MAC] | --notify-url-file F "
+                           "[--watch SECONDS] (posture and exposure only; not an attack detector)"),
     "upnp": (commands.upnp, "UPnP: status | on | off"),
     "reboot": (commands.reboot, "reboot the router and wait until it answers again"),
     "endpoints": (commands.endpoints, "debug: the api/... endpoints pages of the router's own web UI reference "
@@ -256,6 +259,17 @@ def build_parser() -> argparse.ArgumentParser:
             rm.add_argument("mac", metavar="MAC")
         elif name == "upnp":
             sp.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+        elif name == "audit":
+            sp.add_argument("action", nargs="?", choices=["fix"], help="fix: plan, confirm and apply the writes "
+                            "the audit can compose (upnp off, block named unknown devices), then read back")
+            sp.add_argument("--only", metavar="ITEMS", help="fix: comma-separated items (upnp, unknown_devices)")
+            sp.add_argument("--block", action="append", metavar="MAC", help="fix: block this unknown device's "
+                            "internet access (repeatable)")
+            sp.add_argument("--notify-url-file", metavar="F", help="POST JSON to the http(s) URL in file F (mode 600: "
+                            "a webhook URL usually carries a token) when a new unknown device appears or an item turns "
+                            "FAIL (state in audit-state.json, mode 600; the first run is a baseline)")
+            sp.add_argument("--watch", type=int, metavar="SECONDS", help="repeat every SECONDS (10 or more), with "
+                            "--notify-url-file, until interrupted")
         elif name == "endpoints":
             sp.add_argument("pages", nargs="*", metavar="PAGE", help="e.g. prosetting/nat or home")
             sp.add_argument("--grep", metavar="REGEX", help="print the page code around lines matching REGEX "

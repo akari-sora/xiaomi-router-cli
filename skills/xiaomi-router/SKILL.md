@@ -1,6 +1,6 @@
 ---
 name: xiaomi-router
-description: Operate a Xiaomi (MiWiFi) router from the terminal with the `xiaomi-router` CLI or its MCP server - status, firmware check, mesh nodes, devices, WAN, Wi-Fi name / password, port forwarding, DHCP reservations, UPnP, blocking a device, LED, backup, reboot - and identify any network (gateway kind, bridged ISP line, MAC vendors, mDNS / SSDP devices, layer-2 survey). Use for Xiaomi router, MiWiFi, BE3600, RN06, 192.168.31.1, "open a port on my router", port forward, DHCP reservation, "who is on my network", "which unit is which", "change the Wi-Fi password", "block this device", "what is my gateway / modem", mesh satellite, UPnP, "restart the router", or when `xiaomi-router` or its MCP tools appear. Covers login rules that avoid locking the admin account, plan / confirm / verify for writes, and what never to do.
+description: Operate a Xiaomi (MiWiFi) router from the terminal with the `xiaomi-router` CLI or its MCP server - status, firmware check, mesh nodes, devices, WAN, Wi-Fi name / password, a security check (audit), port forwarding, DHCP reservations, UPnP, blocking a device, LED, backup, reboot - and identify any network (gateway kind, bridged ISP line, MAC vendors, mDNS / SSDP devices, layer-2 survey). Use for Xiaomi router, MiWiFi, BE3600, RN06, 192.168.31.1, "open a port on my router", port forward, DHCP reservation, "who is on my network", "is my router secure", "security check", "which unit is which", "change the Wi-Fi password", "block this device", "what is my gateway / modem", mesh satellite, UPnP, "restart the router", or when `xiaomi-router` or its MCP tools appear. Covers login rules that avoid locking the admin account, plan / confirm / verify for writes, and what never to do.
 license: MIT
 compatibility: Needs Python 3.8+ and a machine on the router's LAN (the web API is LAN-only). No third-party packages. macOS keychain is optional.
 metadata:
@@ -95,7 +95,7 @@ machine; nothing is sent to a router). Field notes:
 
 ## Reads (log in automatically)
 
-`devices` (`--find TEXT`, `--node NAME|IP`; a Wi-Fi client with an empty parent is on the main router's radios), `mesh --clients`, `wan` (with the WAN port's link and speed), `wifi`, `portfwd list`, `dhcp list`, `upnp status`, `firmware check` (never upgrades), `led`, `block list`, `bandwidth`, `qos`, `api ENDPOINT [K=V]` (masked), `endpoints` (debug; `--grep [--chars N]` masks tokens; `--init --fetch DIR` saves a factory unit's wizard files), and `watch IP|MAC|NAME [--gone] [--wait N]` to wait for a device to appear or leave (one session, one login at most; keep `--wait` under 170 s in MCP). Output fields and examples:
+`devices` (`--find TEXT`, `--node NAME|IP`; a Wi-Fi client with an empty parent is on the main router's radios), `mesh --clients`, `wan` (with the WAN port's link and speed), `wifi`, `portfwd list`, `dhcp list`, `upnp status`, `firmware check` (never upgrades), `audit` (security posture: Wi-Fi chip by hardware code, firmware, UPnP, port forwards, Wi-Fi encryption, unknown devices, WAN port role; PASS / WARN / FAIL / SKIP; posture only, not an attack detector; `audit fix --dry-run` then show the plan before `--yes`; it blocks only devices named with `--block`), `led`, `block list`, `bandwidth`, `qos`, `api ENDPOINT [K=V]` (masked), `endpoints` (debug; `--grep [--chars N]` masks tokens; `--init --fetch DIR` saves a factory unit's wizard files), and `watch IP|MAC|NAME [--gone] [--wait N]` to wait for a device to appear or leave (one session, one login at most; keep `--wait` under 170 s in MCP). Output fields and examples:
 [references/commands.md](references/commands.md).
 
 ## Writes: plan, confirm, verify
@@ -155,7 +155,7 @@ Exit 3 with `--no-input` and no `--yes` means "confirmation needed": the plan is
 
 `xiaomi-router mcp` (stdio). READ tools: `status`, `mesh`, `mesh_clients`, `credentials_status`, `devices`, `watch`,
 `wan`, `wifi`, `portfwd_list`, `dhcp_list`, `upnp_status`, `endpoints`, `endpoints_grep`, `units`, `where` (`probe`),
-`label_list`, `api_get` (masked), `firmware_check`, `led_status`, `block_list`, `bandwidth`, `qos_status`,
+`label_list`, `api_get` (masked), `firmware_check`, `audit` (report only), `led_status`, `block_list`, `bandwidth`, `qos_status`,
 `oui_lookup`, `scan`, `modem`, `listen` (root: normally exit 2 with the sudo command). WRITE tools: `portfwd_add`,
 `portfwd_rm`, `portfwd_apply`, `dhcp_add`, `dhcp_rm`, `upnp_set`, `reboot`, `wifi_set`, `led_set`, `block`, `unblock`,
 `bandwidth_test`, `admin_password_set` (plan only), `label_set`, `label_rm`, `diag_export`, `config_backup`,

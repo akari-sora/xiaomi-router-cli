@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-15
+
+Release notes: [docs/releases/0.6.0.md](docs/releases/0.6.0.md).
+
+- `audit` (MCP `audit`, READ): a read-only security check of the router's posture and exposure, one item each,
+  PASS / WARN / FAIL / SKIP with evidence and a hint: `wifi_chip` (a lookup of each unit's hardware code in a table
+  with a source per row; the BE3600 family RD15 / RD16 / RN06 is Qualcomm; an unknown code is SKIP; any MediaTek row
+  is WARN because flaws reported in December 2026 in MediaTek's `mt_wifi` driver are fixed only by firmware),
+  `firmware`, `upnp`, `port_forwards`, `wifi_security`, `unknown_devices` (online, not labelled, no DHCP
+  reservation), `wan` (WAN/LAN auto-sensing on a static-IP line). A failed read is SKIP, never PASS. Exit 1 on a FAIL.
+  Extra chip rows go in `chips.json` in the config directory.
+- `audit fix [--only ITEMS] [--block MAC]`: every sub-plan shown before one confirmation, then `upnp off` and `block`
+  for the named MACs that are unknown devices now, each read back, stopping at the first failure, then the audit
+  again. Never touches firmware, Wi-Fi security,
+  port forwards or the WAN port.
+- `audit --notify-url-file F [--watch SECONDS]`: POST JSON when a new unknown device or a new FAIL item turns up; the
+  first run is a baseline; an item that is SKIP keeps its last state; state in `audit-state.json` (600) moves only
+  after a post succeeded. The URL is read from a file of mode 600 (never argv), never printed or saved, and a redirect
+  is not followed. `--watch` ends with exit 4 when the session expires.
+- Run on a unit: `audit` and `audit fix --dry-run` on a BE3600 (RN06, 2.0.83) with two satellites; `audit fix`
+  with `--yes`, the webhook and `--watch` against the offline fake router only.
+
 ## 0.5.1 - 2026-12-15
 
 Release notes: [docs/releases/0.5.1.md](docs/releases/0.5.1.md).

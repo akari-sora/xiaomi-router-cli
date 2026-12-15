@@ -307,6 +307,11 @@ TOOLS = {
                          ["file"]), WRITE, lambda a: ["diag", "export", a["file"]] + _apply(a)),
     "firmware_check": ("Whether a firmware update is available (installed version, latest, size). Never upgrades.",
                        _obj(), READ, lambda a: ["firmware", "check"]),
+    "audit": ("READ. Security-posture check, one item each: wifi_chip (a lookup by hardware code, not a probe), "
+              "firmware, upnp, port_forwards, wifi_security, unknown_devices, wan; each PASS / WARN / FAIL / SKIP "
+              "with a hint and evidence. Posture and exposure only: it does not detect attacks. exit_code 1 when "
+              "any item is FAIL. Changes nothing (the CLI's `audit fix` is not exposed).", _obj(), READ,
+              lambda a: ["audit"]),
     "led_status": ("Whether the router's LED is on.", _obj(), READ, lambda a: ["led", "status"]),
     "led_set": ("Turn the router's LED on or off. confirm: true applies and reads the state back.",
                 _obj({"on": {"type": "boolean"}, "confirm": _CONFIRM}, ["on"]), WRITE,

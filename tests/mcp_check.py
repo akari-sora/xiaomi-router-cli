@@ -87,7 +87,7 @@ tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
 reads = {"status", "mesh", "credentials_status", "devices", "wan", "wifi", "portfwd_list", "dhcp_list", "upnp_status",
          "endpoints", "mesh_clients", "watch", "endpoints_grep", "lan", "mode", "routers_list", "init_status", "mesh_scan", "candidates", "nearby", "whois", "ports", "topology",
          "units", "where", "label_list", "api_get", "firmware_check", "led_status", "block_list", "bandwidth",
-         "qos_status", "oui_lookup", "listen", "scan", "modem", "wan_port_get"}
+         "qos_status", "oui_lookup", "listen", "scan", "modem", "wan_port_get", "audit"}
 writes = {"portfwd_add", "portfwd_rm", "portfwd_apply", "dhcp_add", "dhcp_rm", "upnp_set", "reboot", "mesh_add",
           "wan_static", "lan_set", "label_set", "label_rm", "diag_export", "led_set", "block", "unblock", "wifi_set",
           "admin_password_set", "config_backup", "bandwidth_test", "oui_update", "wan_port_set"}
@@ -285,6 +285,11 @@ assert WIFI_SECRET not in res["content"][0]["text"]
 for name in ("firmware_check", "led_status", "block_list", "bandwidth", "qos_status"):
     res, err = call(name)
     assert err is None and res["_meta"]["exit_code"] == 0, (name, res)
+n_writes = len(fake.writes())
+res, err = call("audit")
+rep = json.loads(res["content"][0]["text"])
+assert err is None and [i["id"] for i in rep["items"]][0] == "wifi_chip" and len(fake.writes()) == n_writes, res
+assert "not an attack detector" in rep["scope"] and PASSWORD not in res["content"][0]["text"]
 
 res, err = call("lan")
 assert res["_meta"]["exit_code"] == 0 and json.loads(res["content"][0]["text"])["ip"] == "192.168.31.1"

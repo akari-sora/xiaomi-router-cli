@@ -136,6 +136,7 @@ Xiaomi routers lock the admin login after repeated failures, so:
 | `api ENDPOINT [KEY=VALUE ...] [--i-know-this-is-read-only]` | read-only passthrough: GET one known read endpoint (`api/MODULE/METHOD`) with the session, the reply printed with every secret masked; anything else is refused before anything is sent | yes |
 | `diag export FILE` | a masked JSON snapshot of 17 read endpoints for support, into a new file (mode 600) | yes |
 | `firmware [check]` | is a firmware update available (`xqsystem/check_rom_update`); never upgrades | yes |
+| `audit` / `audit fix [--only ITEMS] [--block MAC]` / `audit --notify-url-file F [--watch SECONDS]` | read-only security check, one PASS / WARN / FAIL / SKIP per item: Wi-Fi chip (a lookup by hardware code), firmware, UPnP, port forwards, Wi-Fi encryption, devices not labelled or reserved, the WAN port role; `fix` turns UPnP off and blocks the devices you name (plan, confirm, verify); `--notify-url-file` posts what is new to a webhook. See [Security check](#security-check-audit) | yes |
 | `led [status]` / `led on` / `led off` | the router's LED | yes |
 | `block MAC` / `unblock MAC` / `block [list]` | block or allow one device's internet access (it stays on the LAN); refused for this host's own MAC and mesh nodes | yes |
 | `admin-password set --new-password-file F` | plans an admin password change; **`--dry-run` only** in this version (the page's request build is not known) | - |
@@ -338,6 +339,57 @@ xiaomi-router modem                  # can this host reach a modem's management 
   `units` shows `wan_mac_guess` (44:F7:70:70 plus the 4 hex digits that end its setup Wi-Fi name: seen on two units, a
   guess); label that MAC to spot the unit on the ISP side.
 
+## Security check (audit)
+
+`audit` reads the router's settings and reports its security posture and exposure, one item per line: PASS, WARN, FAIL
+or SKIP, with the evidence and a hint. It changes nothing. Exit code 1 when an item is FAIL. A failed read, or a
+reply without the field an item reads, is SKIP, never PASS.
+
+```sh
+xiaomi-router audit                  # read-only report
+xiaomi-router --json audit           # items[] {id, status, title, hint, evidence}, summary, scope
+xiaomi-router audit fix --dry-run    # what `audit fix` would change
+xiaomi-router audit fix --block 02:00:00:00:00:31   # UPnP off and block one unknown device: plan, confirm, verify
+xiaomi-router audit --notify-url-file ~/.config/xiaomi-router/hook.url --watch 600   # post what is new (URL in a 600 file)
+```
+
+| Item | PASS | WARN / FAIL | SKIP |
+|---|---|---|---|
+| `wifi_chip` | the table lists a non-MediaTek Wi-Fi chip for every unit | WARN: a unit has a MediaTek Wi-Fi chip (see below) | a unit's hardware code is not in the table |
+| `firmware` | the main unit says no update is available | WARN: an update is available (install it on the router's page; this tool never upgrades) | the router did not say |
+| `upnp` | UPnP is off | WARN: on, with the mappings LAN devices opened | the read failed |
+| `port_forwards` | no rules | WARN: each rule that exposes a LAN host | the read failed |
+| `wifi_security` | every enabled network is WPA2 or WPA3 | WARN: WPA / WPA2 mixed or WPA only; FAIL: open or WEP | an encryption value it does not know |
+| `unknown_devices` | every online device is labelled (`label`) or has a DHCP reservation | WARN: the others, with MAC, vendor, name and node | the read failed |
+| `wan` | the WAN port role fits the line | WARN: WAN/LAN auto-sensing on a static-IP line | not a router-mode unit, or the WAN type could not be read |
+
+- **`wifi_chip` is a lookup, not a probe.** It looks up each unit's hardware code (from the public `init_info` and
+  `topo_graph`) in a small table with a source for every row: the BE3600 family (RD15, RD16, RN06) is Qualcomm (IPQ5312
+  with QCN6402). A code that is not in the table is SKIP, never PASS, and so is the item when the satellites could
+  not be read. A MediaTek row is WARN: flaws reported in
+  December 2026 in MediaTek's `mt_wifi` driver are fixed only by a firmware update, and Wi-Fi settings (WPS off, WPA3,
+  PMF) were reported not to mitigate them. Add rows for other models in `chips.json` in the config directory (same
+  fields: `vendor`, `wifi_gen`, `chips`, `source` (an http(s) URL you can open), `retrieved`); a row without them is
+  ignored and named in the report.
+- **Scope**: posture and exposure only. It does not detect attacks or intrusions, and it does not read WPS (no
+  endpoint the CLI reads reports it). Satellites' firmware is listed when the router reports it (a BE3600 on 2.0.83
+  does not), and the router answers the update check for the main unit only.
+- **`audit fix`** composes writes the CLI already has. It shows every sub-plan (TARGET UNIT and requests) before one
+  confirmation; a write that would be refused is refused then, before anything is sent. Each is then sent and read
+  back like the command it comes from, stopping at the first that fails or is not verified: `upnp off` when `upnp` is WARN, and `block MAC` for each
+  `--block MAC` that is an unknown device right now (anything else is refused before anything is sent). It never
+  blocks a device you did not name, and never changes firmware, Wi-Fi security, port forwards or the WAN port: those
+  items print what to do. `--only upnp,unknown_devices` limits it. After applying it runs the audit again.
+- **`--notify-url-file F`** posts JSON (`new_unknown_devices`, `new_fail`, `summary`) when a device that is not labelled
+  or reserved comes online, or an item turns FAIL, compared with the last run. The first run records a baseline and
+  posts nothing; the state (`audit-state.json`, mode 600, per router) moves only after a post succeeded. `--watch
+  SECONDS` (10 or more) repeats it until interrupted. The URL comes from a file only its owner can read (mode 600:
+  webhook URLs usually carry a token), never from the command line, and is never printed or saved; a redirect is not
+  followed (the post counts as failed). `--json` with `--watch` prints one JSON object per run. An expired session
+  ends the watch with exit 4 (it never logs in again by itself); the first run fails fast, and after it a failed read
+  or post is tried again next time.
+- MCP: the `audit` tool is READ and runs the report only; `audit fix` is CLI only.
+
 ## Quick setup from the CLI
 
 `init` is the router's first-run wizard from the terminal, for a unit in factory state (`init status` shows `factory`
@@ -514,6 +566,8 @@ traceback for an internal error.
 | `login-refused.json` | refused stored passwords; blocks automatic retries |
 | `labels.json` | local labels `{MAC: name}` (600), written by `label` |
 | `cache/oui.tsv` | the IEEE MAC registries (600), written by `oui update` |
+| `chips.json` | optional extra rows for the `audit` Wi-Fi chip table, by hardware code (each with a source URL) |
+| `audit-state.json` | what `audit --notify-url-file` saw last, per router (600): unknown MACs and FAIL items, never the URL |
 | `routers/<host>.unit`, `admin.unit` | which unit (`routerId`) a stored password, keychain item or session belongs to |
 | `routers/<host>.lan` | for a loopback address (a port forward): the LAN address of the unit behind it (from `init`'s final reply, `lan set`, or a `--host-header` that worked), with that unit's routerId and whether it was answered / verified; text for the `--host-header` advice only, never used for credentials |
 
@@ -601,7 +655,8 @@ server starts, so a call cannot send the token elsewhere. `where` asks this mach
   `portfwd rm` never sends port 0 (the firmware deletes every rule).
 - **LAN only.** Router requests never use a proxy and never follow redirects; the MCP server's router address is fixed
   at start. `where --probe`, `scan` and `modem` read only page titles, `Server` headers and UPnP descriptions, without
-  credentials. The one request to the internet is `oui update` (standards-oui.ieee.org, HTTPS).
+  credentials. The one request to the internet is `oui update` (standards-oui.ieee.org, HTTPS); `audit --notify-url-file`
+  posts only to the URL you give it.
 
 ## Agent skills
 
