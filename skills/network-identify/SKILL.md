@@ -18,6 +18,7 @@ are on and widen out.
 | Which Xiaomi units are in view, which role, which MACs? | `units` (`--all`: every router in routers.json) | never (MACs and WAN need a saved session) |
 | Who made this MAC? | `oui MAC` (`oui update` downloads the IEEE registries once) | no router |
 | What answers on this LAN (names, models)? | `scan` (`--wait N`): mDNS and SSDP responders | no router |
+| Does a host really drop off, and for how long (it ignores ping)? | `probe IP` (`--for N`, root): ARP about once a second, each drop with its length, a second MAC on the address | no router |
 | What is on the wire that does not answer (switches, ISP gear, PPPoE)? | `listen` (`--iface IF --seconds N`, root): LLDP, CDP, STP, DHCP, PPPoE, ARP, SSDP, mDNS, unknown ethertypes | no router |
 | Is there a modem I cannot reach? | `modem` (`--iface IF`): the well-known modem addresses, and the temporary-address commands to reach one | no router |
 | Everything about one device | `whois IP\|MAC\|NAME`: connection, mesh node, vendor, reservation, forwards, host name | reads the router (session; one automatic login at most) |

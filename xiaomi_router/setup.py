@@ -211,7 +211,7 @@ def wan_static(r: Router, args) -> tuple:
         return ok, ("the router reports %s via %s" % (", ".join(x["ip"] for x in now["ipv4"]), now["gateway"])
                     if ok else "the router reports %s via %s, not %s via %s" % (
                         ", ".join(x["ip"] for x in now["ipv4"]) or "no address", now["gateway"] or "-", iface.ip, gw))
-    return C._write(args, plan, apply, lambda: C._settled(read, True))
+    return C._write(args, plan, apply, lambda: C._settled(read, True, hint="check with `xiaomi-router wan`"))
 
 
 def _ps_settled(r: Router, check, wait: float) -> tuple:
@@ -1607,7 +1607,7 @@ def _init_wizard(r: Router, args, mode: str, info: dict) -> tuple:
     with contextlib.suppress(ValueError):  # not the main thread (the MCP server): no SIGTERM handler
         prev = signal.signal(signal.SIGTERM, _sigterm)
     try:
-        lines, data, rc = C._write(args, plan, apply, verify, after=after)
+        lines, data, rc = C._write(args, plan, apply, verify, after=after, interrupt=False)
     except KeyboardInterrupt:
         if out.get("final_sent") or out.get("login_sent"):
             print("xiaomi-router: interrupted %s: %s" % ("after the final call went out" if out.get("final_sent") else

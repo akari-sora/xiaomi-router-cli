@@ -104,7 +104,7 @@ xiaomi-router --json dhcp list       # 任何命令都能加 --json 取得机器
 | `devices [--find TEXT] [--node NAME\|IP]` | 名称、MAC、IP、连接方式（有线 / 2.4G / 5G / 6G / 访客 / Mesh…，依路由器自己网页的 `type` 对照；只能用旧的公开对照时加 `?`）、无线设备连在哪个 Mesh 节点（`parent` 为空的 Wi-Fi 设备连在主路由自己的无线；有线显示 `-`；对不上或有歧义时显示 `unsure` 或 `NAME?`）、上线时间；JSON 另有 MAC 厂商 `vendor`。`--find` 比对名称、IP、MAC（不分大小写的子字符串）；`--node` 只留下连在该节点的设备 | 是 |
 | `wan` | 连接方式（PPPoE / DHCP / 固定地址）、地址、ISP 端网关、DNS、是否已连上（`status` 0 只表示还没有地址）、API 有提供时的运行时间，以及 WAN 端口：网线连接与速率（`wan_link`、`get_wan_status` 的 `wanSpeed`）；不含 PPPoE 账号密码 | 是 |
 | `wifi` | SSID、开关、频段、信道、带宽、加密、隐藏；绝不显示密码，只说有没有设 | 是 |
-| `wifi set [--band 2g\|5g\|all] [--ssid NAME] [--password-file F] [--hidden on\|off] [--from-wifi]` | 用设置页自己的调用改 Wi-Fi 名称、密码（从文件读，权限 600）或隐藏；没指定的项目照路由器报告的值送回。**所有 Wi-Fi 设备都会断线并需重新连上。**这台主机连在该 Wi-Fi 上时拒绝，除非加 `--from-wifi`。见[更多路由器设置](#更多路由器设置) | 是 |
+| `wifi set [--band 2g\|5g\|all] [--ssid NAME] [--password-file F] [--hidden on\|off] [--radio on\|off] [--band-steering on\|off] [--allow-no-wifi] [--from-wifi]` | 用设置页自己的调用改 Wi-Fi 名称、密码（从文件读，权限 600）或隐藏，开关单一频段（`--radio` 搭配 `--band 2g` 或 `5g`），或拆分／合并频段（`--band-steering`）；没指定的项目照路由器报告的值送回。**所有 Wi-Fi 设备都会断线并需重新连上。**这台主机连在该 Wi-Fi 上时拒绝，除非加 `--from-wifi`。有卫星走无线回程时不关任何频段；全部频段都关只能加 `--allow-no-wifi`，而且要从路由器列为有线的主机执行。拆分频段又同时改东西时分两次发送（先拆，再改：固件会忽略拆频请求里的开关变更，并把 5 GHz 改名为 `<名称>_5G`）。合并时会说明哪些网络消失、哪些频段会跟着重新开启。没有要改的就不发送。读回时确认频段合一状态、每个频段的开关与其他网络。见[更多路由器设置](#更多路由器设置)。 | 是 |
 | `api ENDPOINT [KEY=VALUE ...] [--i-know-this-is-read-only]` | 只读直通：用 session GET 一个已知的只读端点（`api/MODULE/METHOD`），回复里的秘密全部遮蔽；其他端点在送出前就拒绝 | 是 |
 | `diag export FILE` | 把 17 个只读端点的遮蔽后 JSON 快照写进新文件（600），给技术支持用 | 是 |
 | `firmware [check]` | 有没有新固件（`xqsystem/check_rom_update`）；绝不升级 | 是 |
@@ -124,6 +124,7 @@ xiaomi-router --json dhcp list       # 任何命令都能加 --json 取得机器
 | `upnp [status]` / `upnp on` / `upnp off` | UPnP 状态与局域网设备开的对应 | 是 |
 | `reboot [--wait SECONDS]` | 重启，等到路由器断线再响应（默认 240 秒） | 是 |
 | `endpoints [PAGE...] [--grep REGEX [--context N] [--chars N]] [--init [--fetch DIR]]` | 调试：列出路由器自己网页引用的 `api/...` 路径；加 `--grep` 则打印符合行附近的网页代码（`--chars N`：遇到很长的压缩行，每个符合处前后各打印 N 个字符）；`--init --fetch DIR` 把出厂机器的第一次设置向导页面、script 与 chunk 存进新目录（不执行），供 `--grep` 搜索。session token（`stok=...`）与长十六进制密钥一律遮蔽 | 是 |
+| `track IP\|MAC\|NAME... [--for 秒] [--every 秒]` | 最多 8 台设备多久开始一次新连接（重新连接，或漫游到另一个节点或频段：路由器两种情况都会把连接计时器归零）：每 `--every` 秒（默认 10）读一次设备列表、共 `--for` 秒（默认 600），事件实时打印到 stderr，最后列出每台的新连接、间隔，以及间隔是否固定（固定代表计时器，不是信号）。列表上的节点与频段即使设备没动也会跳，所以只计数、不当成漫游。同一个节点再追一台当对照组；名称匹配到两台时退出码 2，一台都没看到时退出码 1；Ctrl-C 可提前结束并照样输出结果 | 是 |
 | `watch IP\|MAC\|NAME [--gone] [--wait 秒] [--interval 秒]` | 等到设备出现在设备列表（`--gone` 则等它消失），打印时间；成功退出码 0，超时 1（默认 300 秒、每 10 秒查一次）。整个过程共用一个 session，最多登录一次。（`--timeout` 仍是单一请求的超时） | 是 |
 | `lan [show]` / `lan set IP/PREFIX [--dhcp-start N --dhcp-end M]` | 局域网地址、子网、DHCP 范围／修改它们（会改变管理地址；先列计划、确认、检查新地址） | 是 |
 | `wan static IP/MASK GATEWAY DNS [DNS2]` | 改用固定 WAN 地址（例如固定公网 IP）；计划会警告 session 可能中断 | 是 |
@@ -139,6 +140,7 @@ xiaomi-router --json dhcp list       # 任何命令都能加 --json 取得机器
 | `units [--all]` | 看得到的每台小米设备各一列：标签、角色（main 主路由／satellite 子节点／standalone 独立／factory 出厂）、LAN MAC（机身贴纸上的 MAC）、WAN MAC、硬件、固件、国家、是否已设置、WAN 方式、地址与端口的连接／速率（主路由）、回程（子节点），以及附近未设置的设备（设置用 SSID、RSSI；RN06 出厂机另有推测的 WAN MAC `wan_mac_guess`）。`--all`：`routers.json` 内每台路由器，每台设备一列。见[辨认设备](#辨认设备) | 否（MAC 与 WAN 要有存好的 session；它绝不自己登录） |
 | `where [--iface IF] [--arp] [--probe]` | 在任何主机上执行：这台主机的网关是哪台设备（MAC、标签、硬件、固件、出厂或已设置、国家）；不是小米路由器时说明它是什么：另一台家用路由器，或 ISP 端的路由器（那就代表 ISP 线路是桥接的）。`--probe` 只读地识别它（网页标题、Server 头、UPnP 描述）；`--arp` 列出这台主机的 ARP 表，附标签与厂商。见[辨认网络](#辨认网络) | 否 |
 | `oui MAC` / `oui update` | MAC 厂商（取最长的 IEEE 前缀；标示本地管理与多播地址）／把 IEEE MA-L、MA-M、MA-S 登记表下载成本机缓存，所有厂商查询都会用它 | - |
+| `probe IP [--for 秒]` | 局域网上一台主机会不会掉、掉多久：大约每秒清掉并重新询问一次 ARP（**需 root**；Windows 挡 ping 也会回 ARP），打印每次断线（连续 2 秒以上没回应才算，省电中的设备不会被误判）与长度，另一个 MAC 回应同一地址时会标出。拒绝本机地址、要经网关的地址与永久 ARP 记录。不碰路由器、不写文件；只发 ARP 与一个发往 port 9 的空 UDP 包。和 `track` 一起跑，就分得出漫游（没断）还是重新连接 | - |
 | `listen [--iface IF] [--seconds N]` | 用 `tcpdump` 被动监听这台主机所在网段的第二层（**需 root**）：每个来源 MAC 的厂商、标签与它送了什么（LLDP、CDP、STP、DHCP 请求、PPPoE、ARP、SSDP、mDNS、不明 ethertype 与其频率） | - |
 | `scan [--wait S]` | 这台主机局域网上响应 mDNS 与 SSDP 的设备：名称、型号、厂商、标签（不需 root） | - |
 | `modem [--iface IF]` | 试连常见的调制解调器管理地址；打印如何连到桥接调制解调器（暂时地址的命令，不会执行） | - |
@@ -258,7 +260,7 @@ xiaomi-router audit --notify-url-file ~/.config/xiaomi-router/hook.url --watch 6
 | `firmware` | 主路由器说没有更新 | WARN：有更新（请在路由器页面安装；本工具绝不升级） | 路由器没回答 |
 | `upnp` | UPnP 关闭 | WARN：开着，列出局域网设备开的映射 | 读取失败 |
 | `port_forwards` | 没有规则 | WARN：每条把局域网主机开到外面的规则 | 读取失败 |
-| `wifi_security` | 每个开着的网络都是 WPA2 或 WPA3 | WARN：WPA / WPA2 混合或只有 WPA；FAIL：开放或 WEP | 不认识的加密值 |
+| `wifi_security` | 每个开着的网络都是 WPA2 或 WPA3 | WARN：WPA / WPA2 混合、只有 WPA，或允许 TKIP；FAIL：开放或 WEP | 不认识的加密值 |
 | `unknown_devices` | 每台在线设备都有标签（`label`）或 DHCP 保留 | WARN：其余的，附 MAC、厂商、名称与节点 | 读取失败 |
 | `wan` | WAN 口角色与线路相符 | WARN：固定 IP 线路上开着 WAN/LAN 自动检测 | 不是路由器模式，或读不到 WAN 类型 |
 
@@ -398,7 +400,7 @@ claude mcp add xiaomi-router -- ~/xiaomi-router-cli/bin/xiaomi-router mcp
 
 JSON-RPC 2.0 over stdio，每行一条消息；stdout 只有协议内容。每个工具返回对应 `--json` 命令的 JSON，`_meta.exit_code` 是 CLI 的退出码。路由器地址在服务器启动时固定，所以调用无法把 token 送到别处。`where` 只问这台电脑自己网关公开的 `init_info`（不带 token）；`units` 带 `all: true` 时，用 `routers.json` 内每台路由器各自的 session 读取。
 
-- READ 工具：`status`、`mesh`、`mesh_clients`、`credentials_status`、`devices`（`find`、`node`）、`watch`（`timeout` 最多 170 秒，符合客户端时限）、`wan`、`wifi`、`portfwd_list`、`dhcp_list`、`upnp_status`、`endpoints`、`endpoints_grep`、`units`（`all`）、`where`（`iface`、`arp`、`probe`）、`label_list`、`api_get`（`endpoint`、`params`；已遮蔽）、`firmware_check`、`led_status`、`block_list`、`bandwidth`、`qos_status`、`oui_lookup`、`scan`、`modem`、`listen`（需 root：通常返回退出码 2 与给人执行的 `sudo` 命令）。
+- READ 工具：`status`、`mesh`、`mesh_clients`、`credentials_status`、`devices`（`find`、`node`）、`track`（`targets` 以逗號分隔，`seconds` 最多 150 秒）、`watch`（`timeout` 最多 170 秒，符合客户端时限）、`wan`、`wifi`、`portfwd_list`、`dhcp_list`、`upnp_status`、`endpoints`、`endpoints_grep`、`units`（`all`）、`where`（`iface`、`arp`、`probe`）、`label_list`、`api_get`（`endpoint`、`params`；已遮蔽）、`firmware_check`、`led_status`、`block_list`、`bandwidth`、`qos_status`、`oui_lookup`、`scan`、`modem`、`listen` 與 `probe`（需 root：通常返回退出码 2 与给人执行的 `sudo` 命令）。
 - WRITE 工具：`portfwd_add`、`portfwd_rm`、`portfwd_apply`、`dhcp_add`、`dhcp_rm`、`upnp_set`、`reboot`、`wifi_set`、`led_set`、`block`、`unblock`、`bandwidth_test`、`admin_password_set`（只列计划）、`label_set`、`label_rm`、`diag_export`、`config_backup`、`oui_update`（只写本机文件）。
   - 只返回计划，要带 `"confirm": true` 才应用。
   - 每个会连路由器的写入工具都可带 `"expect_router_id"`：响应的机器不是这个 routerId（`init_status` 会显示）时，在任何登录或变更之前就拒绝。服务器有 `--expect-router-id` 时，不同的 `expect_router_id` 会被拒绝。

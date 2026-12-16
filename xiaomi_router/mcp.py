@@ -117,6 +117,20 @@ TOOLS = {
                    ["target"]), READ,
               lambda a: ["watch", a["target"], "--wait", str(a.get("timeout", 60)),
                          "--interval", str(a.get("interval", 5))] + (["--gone"] if a.get("gone") else [])),
+    "track": ("How often devices start a new connection (a reconnect, or a roam to another mesh node or band: the "
+              "router restarts its connection timer on both): reads the device list every `every` seconds for "
+              "`seconds`, then returns each new connection, the gaps between them and whether they keep a fixed "
+              "period (a timer, not signal). Track a second client on the same node as a control. seconds is at "
+              "most 150 so the call (with its first read and a possible login) fits a client's time limit; call again for "
+              "more. Read-only.",
+              _obj({"targets": {"type": "string", "pattern": r"^[^-,\s][^,\s]*(,[^-,\s][^,\s]*){0,7}$",
+                                "description": "1 to 8 devices, comma-separated, no spaces: IP or MAC exactly, or "
+                                               "part of the name"},
+                    "seconds": {"type": "integer", "minimum": 10, "maximum": 150, "description": "default 60"},
+                    "every": {"type": "integer", "minimum": 5, "maximum": 60, "description": "default 10"}},
+                   ["targets"]), READ,
+              lambda a: ["track"] + a["targets"].split(",") + ["--for", str(a.get("seconds", 60)),
+                                                               "--every", str(a.get("every", 10))]),
     "endpoints_grep": ("Debug: lines of the router's own web page code (e.g. home, prosetting/nat) that match a "
                        "regular expression, with context. Session tokens are always masked.",
                        _obj({"page": {"type": "string", "description": "e.g. home or prosetting/nat"},
@@ -220,6 +234,14 @@ TOOLS = {
                _obj({"iface": {"type": "string"}, "seconds": {"type": "integer", "minimum": 1, "maximum": 170}}), READ,
                lambda a: ["listen"] + (["--iface=" + a["iface"]] if "iface" in a else [])
                + ["--seconds", str(a.get("seconds", 30))]),
+    "probe": ("How long one LAN address stays unreachable, from the ARP table of the machine running this server: "
+              "clears and re-asks ARP about once a second (Windows answers ARP even when it drops ping). Needs "
+              "root, so it normally returns exit_code 2 with the sudo command for a person to run. No router, no "
+              "login, writes no file.",
+              _obj({"ip": {"type": "string", "pattern": r"^\d{1,3}(\.\d{1,3}){3}$", "description": "IPv4 on this LAN"},
+                    "seconds": {"type": "integer", "minimum": 10, "maximum": 150, "description": "default 60"}},
+                   ["ip"]), READ,
+              lambda a: ["probe", a["ip"], "--for", str(a.get("seconds", 60))]),
     "scan": ("mDNS and SSDP responders on the LAN of the machine running this server (one multicast query each, TTL "
              "1): IP, MAC, label, vendor, name, model. No root, no login.",
              _obj({"wait": {"type": "integer", "minimum": 1, "maximum": 15, "description": "seconds, default 3"}}),
@@ -323,17 +345,27 @@ TOOLS = {
               _obj({"mac": _MAC, "confirm": _CONFIRM}, ["mac"]), WRITE, lambda a: ["block", a["mac"]] + _apply(a)),
     "unblock": ("Allow a blocked device's internet access again. confirm: true applies and reads it back.",
                 _obj({"mac": _MAC, "confirm": _CONFIRM}, ["mac"]), WRITE, lambda a: ["unblock", a["mac"]] + _apply(a)),
-    "wifi_set": ("Change the Wi-Fi name, password (from a file, mode 600) or hidden flag with the router's own page "
+    "wifi_set": ("Change the Wi-Fi name, password (from a file, mode 600) or hidden flag, turn one radio on or off "
+                 "(radio with band 2g or 5g) or split / merge the bands (band_steering), with the router's own page "
                  "call; everything not given is kept as the router reports it. EVERY Wi-Fi client drops and has to "
-                 "rejoin; refused when the machine running this server is on that Wi-Fi unless from_wifi is true. "
-                 "confirm: true applies and reads the Wi-Fi back.",
+                 "rejoin; refused when the machine running this server is on that Wi-Fi unless from_wifi is true. A "
+                 "radio goes off only when no satellite uses a wireless backhaul; every radio off only with "
+                 "allow_no_wifi from a wired machine. Nothing to change: nothing sent. confirm: true applies and "
+                 "reads the Wi-Fi back; a split with another change sends two requests and can take several minutes. "
+                 "On a client time-out, read `wifi` before calling again: never resend blindly.",
                  _obj({"band": {"type": "string", "enum": ["2g", "5g", "all"]}, "ssid": {"type": "string"},
                        "password_file": {"type": "string", "description": "file holding the new password"},
-                       "hidden": {"type": "boolean"}, "from_wifi": {"type": "boolean"}, "confirm": _CONFIRM}), WRITE,
+                       "hidden": {"type": "boolean"}, "radio": {"type": "string", "enum": ["on", "off"]},
+                       "band_steering": {"type": "string", "enum": ["on", "off"]},
+                       "allow_no_wifi": {"type": "boolean"}, "from_wifi": {"type": "boolean"}, "confirm": _CONFIRM}),
+                 WRITE,
                  lambda a: ["wifi", "set"] + (["--band", a["band"]] if "band" in a else [])
                  + (["--ssid=" + a["ssid"]] if "ssid" in a else [])
                  + (["--password-file=" + a["password_file"]] if "password_file" in a else [])
                  + (["--hidden", "on" if a["hidden"] else "off"] if "hidden" in a else [])
+                 + (["--radio", a["radio"]] if "radio" in a else [])
+                 + (["--band-steering", a["band_steering"]] if "band_steering" in a else [])
+                 + (["--allow-no-wifi"] if a.get("allow_no_wifi") else [])
                  + (["--from-wifi"] if a.get("from_wifi") else []) + _apply(a)),
     "admin_password_set": ("Plan a change of the admin password (new password from a file, mode 600). This version "
                            "only plans: the router page's request build is not known, so confirm: true is refused. "

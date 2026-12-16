@@ -111,6 +111,7 @@ class FakeRouter:
         self.candidates = []  # unconfigured units in init_info.mesh_nodes
         self.inited = 1  # 0: a factory unit (the wizard's own login, init=1, gives its calls a token)
         self.leaves = True  # False: a standalone router (no satellites)
+        self.rename_on_split = False  # True: a split renames 5 GHz <ssid2>_5G and ignores on2 (seen live on 2.0.61)
         self.mesh_extra = 0  # nodes added with add_mesh_node
         self.leaf_version = ""  # topo_graph leaves' `version` (empty on the BE3600 read live)
         self.lan_ip, self.lan_mask = "192.168.31.1", "255.255.255.0"
@@ -610,12 +611,16 @@ class FakeRouter:
             return {"code": 0, "need_confirm": 1}
         if self.noop_writes:
             return {"code": 0}
+        splitting = self.bsd == 1 and p["bsd"] == "0"
+        five_status = self.wifi[1]["status"]
         self.bsd = int(p["bsd"])
         for i, n in ((0, "1"), (1, "2")) if p["bsd"] == "0" else ((0, "1"), (1, "1")):
             w = self.wifi[i]
             w.update(status=p["on" + n], ssid=p["ssid" + n], encryption=p["encryption" + n],
                      channel=p["channel" + n], bandwidth=p["bandwidth" + n], hidden=p["hidden" + n],
                      txpwr=p["txpwr" + n], password=p["pwd" + n])
+        if splitting and self.rename_on_split:  # as RN06 2.0.61 did live: renamed 5 GHz, ignored on2
+            self.wifi[1].update(ssid=p["ssid2"] + "_5G", status=five_status)
         return {"code": 0, "cac_time": 0}
 
     def ep_misystem_c_backup(self, p):  # GET keys=a,b (the data-key values the page offers)

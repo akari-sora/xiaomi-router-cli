@@ -8,7 +8,7 @@ import os
 import sys
 import traceback
 
-from . import __version__, admin, audit, client, commands, discover, netid, oui
+from . import __version__, admin, audit, client, commands, discover, netid, oui, track
 from .client import Router
 from .errors import RouterError, UsageError, set_no_input
 
@@ -27,6 +27,10 @@ COMMANDS = {
                                   "(--find TEXT, --node NAME|IP to filter)"),
     "watch": (commands.watch, "wait until a device (IP, MAC or name) appears on the network, or with --gone "
                               "disappears; exit 0 when it does, 1 on timeout"),
+    "track": (track.track, "how often devices start a new connection (a reconnect or a roam to another node or "
+                           "band): polls the device list (--every 10 s, --for 600 s), reports each one from the "
+                           "router's connection timer, the gaps and whether they keep a fixed period (Ctrl-C stops "
+                           "early and still reports)"),
     "wan": (commands.wan, "WAN: mode, address, gateway, DNS, link, uptime (no PPPoE password) | static IP/MASK "
                           "GATEWAY DNS... (changes the WAN: the session may end) | port [auto|fixed N|all-lan] (the "
                           "WAN port role; a change restarts the router's network)"),
@@ -56,6 +60,8 @@ COMMANDS = {
                          "label"),
     "modem": (netid.modem, "try the well-known modem management addresses and print how to reach a bridged modem "
                            "(temporary address commands, not run)"),
+    "probe": (track.probe, "how long a LAN host stays unreachable: clears and re-asks ARP about once a second "
+                           "(needs root; no router, writes no file; Windows answers ARP even when it drops ping)"),
     "label": (commands.label, "local labels for units and devices, by MAC (labels.json, this machine only): list | "
                               "MAC NAME | rm MAC. Shown by devices, mesh, units and where"),
     "mode": (commands.mode, "what this router is: standalone router, mesh main router, relay, access point (no login)"),
@@ -111,7 +117,7 @@ refused, 6 router unreachable, 130 interrupted."""
 GLOBAL_FLAGS = ("--json", "--yes", "--dry-run", "--no-input")
 GLOBAL_VALUES = ("--router", "--timeout", "--expect-router-id")
 # commands that ask no one router (or many): no --expect-router-id
-NO_UNIT = ("routers", "label", "where", "listen", "scan", "modem", "oui")  # (`mcp` takes it as a server-wide pin)
+NO_UNIT = ("routers", "label", "where", "listen", "scan", "modem", "oui", "probe")  # (`mcp` takes it as a server-wide pin)
 
 
 def _init_parser(sp) -> None:
@@ -285,19 +291,31 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == "wifi":
             a = sp.add_subparsers(dest="action", metavar="action")
             a.add_parser("show", help="the Wi-Fi networks (default)")
-            st = a.add_parser("set", help="change the Wi-Fi name, password or hidden flag (xqnetwork/set_all_wifi)",
-                              description="Change the Wi-Fi name, password or hidden flag with the router's own "
-                                          "Wi-Fi page call (xqnetwork/set_all_wifi). Everything not given is sent as "
-                                          "the router reports it. Every Wi-Fi client drops and has to rejoin; refused "
-                                          "when this host is on that Wi-Fi unless --from-wifi.")
+            st = a.add_parser("set", help="change the Wi-Fi name, password, hidden flag, a radio on/off or band "
+                              "steering (xqnetwork/set_all_wifi)",
+                              description="Change the Wi-Fi name, password or hidden flag, turn one radio on or "
+                                          "off (--radio with --band 2g|5g) or split / merge the bands "
+                                          "(--band-steering), with the router's own Wi-Fi page call "
+                                          "(xqnetwork/set_all_wifi). Everything not given is sent as the router "
+                                          "reports it. Every Wi-Fi client drops and has to rejoin; refused when this "
+                                          "host is on that Wi-Fi unless --from-wifi. A radio goes off only when no "
+                                          "satellite uses a wireless backhaul; every radio off only with "
+                                          "--allow-no-wifi from a wired host. Nothing to change: nothing sent.")
             st.add_argument("--band", choices=["2g", "5g", "all"], default="all",
                             help="which radios to change (default all; with band steering on only all)")
             st.add_argument("--ssid", metavar="NAME", help="new Wi-Fi name (1-28 bytes)")
             st.add_argument("--password-file", metavar="FILE",
                             help="file (mode 600) holding the new Wi-Fi password (8-63 ASCII characters, no spaces)")
             st.add_argument("--hidden", choices=["on", "off"], help="hide the network name (on) or show it (off)")
+            st.add_argument("--radio", choices=["on", "off"], help="turn the --band 2g or 5g radio on or off (with band "
+                            "steering on, add --band-steering off)")
+            st.add_argument("--band-steering", choices=["on", "off"], help="one network for every band (on) or "
+                            "separate 2.4 / 5 GHz networks (off)")
             st.add_argument("--from-wifi", action="store_true",
                             help="run although this host is on this router's Wi-Fi (it will lose the connection)")
+            st.add_argument("--allow-no-wifi", action="store_true",
+                            help="allow a change that leaves every Wi-Fi radio off (only from a host the router lists "
+                                 "as wired)")
         elif name == "api":
             sp.add_argument("endpoint", metavar="ENDPOINT", help="MODULE/METHOD, e.g. misystem/newstatus")
             sp.add_argument("params", nargs="*", metavar="KEY=VALUE",
@@ -424,6 +442,17 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--wait", type=float, default=300, metavar="SECONDS",
                             help="give up after this long (default 300; --timeout is the per-request limit)")
             sp.add_argument("--interval", type=float, default=10, metavar="SECONDS")
+        elif name == "track":
+            sp.add_argument("targets", nargs="+", metavar="IP|MAC|NAME",
+                            help="up to 8 devices: IP or MAC exactly, or part of the name")
+            sp.add_argument("--for", dest="duration", type=float, default=600, metavar="SECONDS",
+                            help="how long to track (default 600, at most 86400)")
+            sp.add_argument("--every", type=float, default=10, metavar="SECONDS",
+                            help="seconds between reads of the device list (default 10, at least 5)")
+        elif name == "probe":
+            sp.add_argument("ip", metavar="IP", help="an IPv4 address on this host's LAN segment")
+            sp.add_argument("--for", dest="duration", type=float, default=600, metavar="SECONDS",
+                            help="how long to probe (default 600, at most 86400)")
         elif name == "reboot":
             sp.add_argument("--wait", type=int, default=240, metavar="SECONDS",
                             help="wait up to this long for the router to go down and answer again (0: do not wait)")
@@ -456,7 +485,7 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
         args.action = "list"
     if getattr(args, "action", None) is None and args.cmd in ("wan", "lan", "wifi"):
         args.action = "show"
-    if (args.cmd in ("where", "listen", "scan", "modem", "oui") or getattr(args, "all", False)) and \
+    if (args.cmd in ("where", "listen", "scan", "modem", "oui", "probe") or getattr(args, "all", False)) and \
             (args.via or args.proxy_command):
         raise UsageError("--via / --proxy-command reach one router; `%s` runs on this host%s" % (
             args.cmd, " and `units --all` asks each router in routers.json directly" if args.cmd == "units" else ""))

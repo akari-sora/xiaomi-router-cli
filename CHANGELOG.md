@@ -1,6 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 - 2026-12-16
+
+Release notes: [docs/releases/0.6.1.md](docs/releases/0.6.1.md).
+
+- Security: `endpoints --grep` printed the Wi-Fi password in clear from the settings page's inline `wifiinfo` JSON
+  (0.6.0 and earlier). Page code is now masked for quoted values under keys naming pass, pwd, psk, token, secret or
+  key (plain, backslash-escaped, `&quot;` or backtick quotes). Anyone who ran `endpoints --grep` on `setting/wifi`
+  and shared the output should change the Wi-Fi password.
+- `track DEVICE... [--for N] [--every N]` (MCP `track`, at most 150 s a call): how often devices start a new
+  connection, from the router's connection timer (it restarts on a reconnect and on a roam alike), the gaps and
+  whether they keep a fixed period (3 or more gaps). The device list's node and band flip between reads even for a
+  client that stays put (seen live), so they are counted, never reported as roaming. A name matching two devices is
+  refused at the first read; a seen target is pinned to its MAC; a row without a timer is never a new connection.
+  Events on stderr, Ctrl-C still reports, exit 1 when no target was seen.
+- `probe IP [--for N]` (root; MCP `probe`): ARP about once a second for one LAN address: each drop (2 s or more without
+  an answer) from the first silent try, its length, a second MAC answering for it. Refuses this host's own address,
+  an address behind a gateway and a permanent ARP entry; a try whose old entry could not be cleared counts as
+  unknown (on macOS an entry back right after a successful delete is an answer). Reads no router, writes no file.
+- Skill: "A device keeps dropping off Wi-Fi" in `skills/xiaomi-router/references/troubleshooting.md`.
+- `wifi set --radio on|off` (one `--band`) and `--band-steering on|off` (MCP `radio`, `band_steering`): turn one radio
+  off, or split / merge the bands, with the router's own page request (checked against its page first). A split with
+  a change goes as two requests (RN06 2.0.61 ignored `on2=0` in the split request and renamed 5 GHz `<name>_5G`: seen
+  live). No radio goes off while a satellite reports a wireless or unknown backhaul; every radio off only with
+  `--allow-no-wifi` from a host the router lists as wired. A merge names the networks that disappear and the radios
+  that come back on. Nothing to change: nothing sent; a name / password / hidden change on a radio that is or goes
+  off is refused (it could not be read back). Request 2 of a two-step change is checked again after the split and
+  built from what the router reports then (a renamed 5 GHz network keeps its name and is named in the result). The
+  read-back checks band steering, each radio's on/off (also under band steering) and the other networks, and waits
+  out HTTP 5xx while the Wi-Fi restarts.
+- Any write interrupted with Ctrl-C after a request went out reports APPLIED PARTLY (exit 130) instead of nothing.
+- The read-back after any write retries on HTTP 5xx as well as no answer, and its hint names a command that fits
+  (`wifi set`, `wan static`).
+- Docs: `wifi_security` is WARN when TKIP is allowed next to WPA2 / WPA3 (in 0.6.0 code, now in the README tables);
+  display-style names such as `WPA2-PSK` count as WPA2, a bare `psk` as WPA.
 
 ## 0.6.0 - 2026-12-15
 

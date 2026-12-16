@@ -95,7 +95,7 @@ machine; nothing is sent to a router). Field notes:
 
 ## Reads (log in automatically)
 
-`devices` (`--find TEXT`, `--node NAME|IP`; a Wi-Fi client with an empty parent is on the main router's radios), `mesh --clients`, `wan` (with the WAN port's link and speed), `wifi`, `portfwd list`, `dhcp list`, `upnp status`, `firmware check` (never upgrades), `audit` (security posture: Wi-Fi chip by hardware code, firmware, UPnP, port forwards, Wi-Fi encryption, unknown devices, WAN port role; PASS / WARN / FAIL / SKIP; posture only, not an attack detector; `audit fix --dry-run` then show the plan before `--yes`; it blocks only devices named with `--block`), `led`, `block list`, `bandwidth`, `qos`, `api ENDPOINT [K=V]` (masked), `endpoints` (debug; `--grep [--chars N]` masks tokens; `--init --fetch DIR` saves a factory unit's wizard files), and `watch IP|MAC|NAME [--gone] [--wait N]` to wait for a device to appear or leave (one session, one login at most; keep `--wait` under 170 s in MCP). Output fields and examples:
+`devices` (`--find TEXT`, `--node NAME|IP`; a Wi-Fi client with an empty parent is on the main router's radios), `mesh --clients`, `wan` (with the WAN port's link and speed), `wifi`, `portfwd list`, `dhcp list`, `upnp status`, `firmware check` (never upgrades), `audit` (security posture: Wi-Fi chip by hardware code, firmware, UPnP, port forwards, Wi-Fi encryption, unknown devices, WAN port role; PASS / WARN / FAIL / SKIP; posture only, not an attack detector; `audit fix --dry-run` then show the plan before `--yes`; it blocks only devices named with `--block`), `led`, `block list`, `bandwidth`, `qos`, `api ENDPOINT [K=V]` (masked), `endpoints` (debug; `--grep [--chars N]` masks tokens; `--init --fetch DIR` saves a factory unit's wizard files), `watch IP|MAC|NAME [--gone] [--wait N]` to wait for a device to appear or leave (one session, one login at most; keep `--wait` under 170 s in MCP), and `track DEVICE CONTROL [--for N]` for a device that keeps dropping (new connections from the router's timer, the gaps, a fixed period or not; `sudo xiaomi-router probe IP` next to it tells a roam from a drop; the steps are in references/troubleshooting.md). Output fields and examples:
 [references/commands.md](references/commands.md).
 
 ## Writes: plan, confirm, verify
@@ -142,10 +142,14 @@ Exit 3 with `--no-input` and no `--yes` means "confirmation needed": the plan is
 
 ### Wi-Fi, blocking, LED, speed test, backup
 
-- `wifi set [--band 2g|5g|all] [--ssid NAME] [--password-file F] [--hidden on|off]`: **every Wi-Fi client drops and
-  must rejoin** (with the new name / password). Say so before `--yes`. It refuses when this machine is on that Wi-Fi
-  (exit 2); `--from-wifi` only when the person accepts losing the connection. The new password comes from a mode-600
-  file the person writes; never in chat or argv.
+- `wifi set [--band 2g|5g|all] [--ssid NAME] [--password-file F] [--hidden on|off] [--radio on|off]
+  [--band-steering on|off] [--allow-no-wifi]`: **every Wi-Fi client drops and must rejoin** (with the new name /
+  password; twice when the bands are split together with another change: split first, then the change). Say so
+  before `--yes`. It refuses when this machine is on that Wi-Fi (exit 2); `--from-wifi` only when the person accepts
+  losing the connection. A radio goes off only when no satellite uses a wireless backhaul; every radio off only with
+  `--allow-no-wifi` from a wired host and the person's yes. If it reports NOT VERIFIED or APPLIED PARTLY, read `wifi`
+  and report; do not send it again. The new password comes from a mode-600 file the person writes; never in chat or
+  argv.
 - `block MAC` / `unblock MAC`: the device loses / regains internet access but stays on the LAN. Refused for this
   machine's own MAC and for mesh nodes.
 - `bandwidth test` saturates the internet line for up to a minute: ask, and not during calls or transfers.
@@ -153,10 +157,10 @@ Exit 3 with `--no-input` and no `--yes` means "confirmation needed": the plan is
 
 ## MCP server
 
-`xiaomi-router mcp` (stdio). READ tools: `status`, `mesh`, `mesh_clients`, `credentials_status`, `devices`, `watch`,
+`xiaomi-router mcp` (stdio). READ tools: `status`, `mesh`, `mesh_clients`, `credentials_status`, `devices`, `watch`, `track`,
 `wan`, `wifi`, `portfwd_list`, `dhcp_list`, `upnp_status`, `endpoints`, `endpoints_grep`, `units`, `where` (`probe`),
 `label_list`, `api_get` (masked), `firmware_check`, `audit` (report only), `led_status`, `block_list`, `bandwidth`, `qos_status`,
-`oui_lookup`, `scan`, `modem`, `listen` (root: normally exit 2 with the sudo command). WRITE tools: `portfwd_add`,
+`oui_lookup`, `scan`, `modem`, `listen` and `probe` (root: normally exit 2 with the sudo command). WRITE tools: `portfwd_add`,
 `portfwd_rm`, `portfwd_apply`, `dhcp_add`, `dhcp_rm`, `upnp_set`, `reboot`, `wifi_set`, `led_set`, `block`, `unblock`,
 `bandwidth_test`, `admin_password_set` (plan only), `label_set`, `label_rm`, `diag_export`, `config_backup`,
 `oui_update` (the last five write local files only, still `confirm: true`).
@@ -187,6 +191,6 @@ Exit 3 with `--no-input` and no `--yes` means "confirmation needed": the plan is
 - Contact a router the person did not name.
 
 More: [references/commands.md](references/commands.md) (every command, output, JSON keys),
-[references/troubleshooting.md](references/troubleshooting.md) (exit codes in practice, locked login, session problems).
+[references/troubleshooting.md](references/troubleshooting.md) (exit codes in practice, locked login, session problems, a device that keeps dropping off Wi-Fi).
 Related skills: `xiaomi-router-setup` (a new or factory unit, step by step, and moving hosts behind it),
 `network-identify` (the read-only identify commands in depth), `home-network-port-forward` (whether to open a port).

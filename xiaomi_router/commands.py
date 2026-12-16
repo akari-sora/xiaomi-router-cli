@@ -146,9 +146,10 @@ def _confirm(args, plan_lines: list) -> int | None:
     return None if answer in ("y", "yes") else 1
 
 
-def _write(args, plan: dict, apply, verify, after=None) -> tuple:
+def _write(args, plan: dict, apply, verify, after=None, interrupt: bool = True) -> tuple:
     """Plan -> (dry run | confirm) -> apply -> verify by reading the router again. `after()` says what to do when a
-    step fails after a request went out (default: read the router before trying again)."""
+    step fails after a request went out (default: read the router before trying again). Ctrl-C after a request went
+    out reports APPLIED PARTLY (exit 130) unless `interrupt` is False (the caller handles it: `init`)."""
     lines = ["plan: " + plan["summary"]] + (["  TARGET UNIT: " + plan["unit"]] if plan.get("unit") else []) + \
         ["  " + r for r in plan["requests"]]
     if plan.get("note"):
@@ -167,6 +168,12 @@ def _write(args, plan: dict, apply, verify, after=None) -> tuple:
     sent = client.CALLS[0]
     try:
         data["result"] = apply()
+    except KeyboardInterrupt:
+        if client.CALLS[0] == sent or not interrupt:
+            raise
+        data.update(applied=True, verified=False, error="interrupted after request(s) went out: %s" % (
+            after() if after else "the router may have changed; read it before trying again"))
+        return lines + ["APPLIED PARTLY, INTERRUPTED: " + data["error"]], data, 130
     except RouterError as e:
         # a step after the first request failed: the router may have changed, so say so (never "not applied")
         if client.CALLS[0] == sent:
@@ -1292,17 +1299,18 @@ def _overlap(a: str, b: str) -> bool:
     return a == b or "both" in (a, b)
 
 
-def _settled(read, applied: bool) -> tuple:
-    """Run the read-back `read()` -> (ok, detail); after redirect_apply the router may not answer for ~20 s, so
-    retry on Unreachable for up to SETTLE seconds, then report "not verified" instead of failing."""
-    deadline = time.monotonic() + (SETTLE if applied else 0)
+def _settled(read, applied: bool, hint: str = "check with `xiaomi-router portfwd list`",
+             wait: float | None = None) -> tuple:
+    """Run the read-back `read()` -> (ok, detail); after a change the router may not answer, or answer HTTP 5xx, for a
+    while (redirect_apply ~20 s, a Wi-Fi restart longer), so retry on Unreachable and NotReady for up to SETTLE (or
+    `wait`) seconds, then report "not verified" with `hint` instead of failing."""
+    deadline = time.monotonic() + ((SETTLE if wait is None else wait) if applied else 0)
     while True:
         try:
             return read()
-        except Unreachable as e:
+        except (Unreachable, client.NotReady) as e:
             if time.monotonic() >= deadline:
-                return False, "applied, but the router did not answer the read-back (%s); check with `xiaomi-router " \
-                              "portfwd list`" % e
+                return False, "applied, but the router did not answer the read-back (%s); %s" % (e, hint)
             time.sleep(POLL)
 
 
@@ -1507,10 +1515,30 @@ _API_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*['\"][^'\"]*?/api/([A-Za-
 
 
 _SECRET = re.compile(r"stok=[^/\s'\"&)?;]+|\b[0-9a-fA-F]{32,}\b")
+# a quoted value under a key that names a secret, as page code writes it inline: "password":"...", pwd5g: '...'
+# (the Wi-Fi settings page embeds every network's password in its `wifiinfo` JSON)
+# quotes as page code writes them: plain, backslash-escaped (JSON inside a JS string), &quot; (HTML), backticks;
+# bounded so a long identifier stays linear
+_SECRET_PAIR = re.compile(r"""(?i)((?:\\?["']|&quot;)?)(\b[A-Za-z0-9_-]{0,40}(?:pass|pwd|psk|token|secret|"""
+                          r"""(?<![a-z])key|(?-i:Key)|wpakey|wepkey)"""
+                          r"""[A-Za-z0-9_-]{0,40})\1(\s*[:=]\s*)(\\?["'`]|&quot;)((?:\\.|(?!\4)[^\\\n]){0,2000}?)\4""")
+
+
+_ENDPOINT_VALUE = re.compile(r"(?:/cgi-bin/luci(?:/;stok=[^/'\"\s]*)?)?/api/[A-Za-z0-9_]+/[A-Za-z0-9_]+(?:\?[^'\"\s]*)?")
+
+
+def _mask_pair(m) -> str:
+    value = m.group(5)
+    if not value or _ENDPOINT_VALUE.fullmatch(value):
+        return m.group(0)  # empty ("not set") or the whole value one of the router's endpoint paths: nothing secret
+    q = m.group(1)
+    return q + m.group(2) + q + m.group(3) + m.group(4) + "***" + m.group(4)
 
 
 def mask(text: str) -> str:
-    """Session tokens (`stok=...`) and long hex keys replaced: page code is shown only through this."""
+    """Session tokens (`stok=...`), long hex keys and quoted values under secret-named keys (`"password":"..."`)
+    replaced: page code is shown only through this."""
+    text = _SECRET_PAIR.sub(_mask_pair, text)
     return _SECRET.sub(lambda m: "stok=***" if m.group(0).startswith("stok=") else "***", text)
 
 

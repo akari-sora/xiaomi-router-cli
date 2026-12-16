@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 
 from . import __version__, commands as C
@@ -358,7 +359,9 @@ WIFI_SOURCE = INFERRED % ("web/setting/wifi, wifiSubmitHandler and the band-stee
                           "xqnetwork/set_all_wifi, user_confirm and need_confirm", "the page lines that build band 1 "
                           "and band 2 were not read: the fields follow band 3 (on3, ssid3, encryption3, channel3, "
                           "bandwidth3, hidden3, txpwr3, pwd3) and are checked against this router's page before "
-                          "anything is sent; radios by interface name (wl1 2.4 GHz, wl0 5 GHz)")
+                          "anything is sent; radios by interface name (wl1 2.4 GHz, wl0 5 GHz). Run live on RN06 "
+                          "2.0.61: a split with on2=0 in one request split the bands but left 5 GHz on (so a split "
+                          "with a change goes as two requests); turning one radio off alone was verified")
 
 
 def _radios(reply: dict) -> dict:
@@ -404,35 +407,18 @@ def _caller_link(r: Router):
     entry = next((d for d in C._items(reply, "list", ep) if caller and C._mac_norm(d.get("mac")) == caller), None)
     if entry is None:
         return None
-    names, _ = C._type_names(r)
-    return names.get(C._int(entry.get("type")), C._str(entry.get("type")) or None)
+    names, source = C._type_names(r)
+    link = names.get(C._int(entry.get("type")), C._str(entry.get("type")) or None)
+    return link + "?" if link and source == "published" else link  # "?": the old published mapping, uncertain
 
 
-def wifi_set(r: Router, args) -> tuple:
-    from . import setup
-    if args.ssid is None and args.password_file is None and args.hidden is None:
-        raise UsageError("wifi set needs --ssid, --password-file or --hidden")
-    if args.ssid is not None:
-        setup.check_ssid(args.ssid, "--ssid")
-    info = r.public("xqsystem/init_info")
-    new_pw = None
-    if args.password_file:
-        new_pw = setup.secret_file(args.password_file, "the Wi-Fi password file", 8, 63)
-        setup.check_wifi_password(new_pw, C._int(info.get("wifi_complexPwd")) == 1, "the Wi-Fi password")
-    ep = "xqnetwork/wifi_detail_all"
-    reply = r.call(ep)
-    radios = _radios(reply)
-    if C._int(reply.get("bsd")) not in (0, 1):
-        raise RouterError("%s reports no band steering state (bsd); the request depends on it; nothing sent" % ep)
-    bsd = C._int(reply.get("bsd")) == 1
-    band = args.band or "all"
-    if bsd and band != "all":
-        raise UsageError("band steering is on (one network for 2.4 and 5 GHz): use --band all")
-    targets = sorted(radios) if band == "all" else [1] if band == "2g" else [n for n in radios if n >= 2]
-    sends = [1] if bsd else sorted(radios)
-    # the page's own request fields: refuse unless this router's page sends exactly these (band 3 may be absent)
-    form, shown, notes = {"bsd": 1 if bsd else 0}, ["bsd=%d" % (1 if bsd else 0)], []
-    for n in sends:
+def _wifi_form(radios: dict, bsd: bool, targets: list, change_of: dict, new_pw, pw_label, notes: list, ep: str) -> tuple:
+    """(form, shown) for set_all_wifi: band 1 only with band steering, else every radio; each band as the router
+    reports it, with the changes in `change_of` ({"radio", "ssid", "hidden"}: "on"/"off"/name or None) and `new_pw`
+    on the bands in `targets` (every band with band steering). Refusals (UsageError / RouterError) before anything is
+    sent."""
+    form, shown = {"bsd": 1 if bsd else 0}, ["bsd=%d" % (1 if bsd else 0)]
+    for n in ([1] if bsd else sorted(radios)):
         w = radios[n]
         missing = [k for k in ("status", "ssid", "encryption", "hidden", "txpwr") if C._str(w.get(k)) == ""] + \
             [k for k in ("channel", "bandwidth") if C._str(w.get(k)) == "" and C._str(_live(w, k)) == ""]
@@ -446,7 +432,7 @@ def wifi_set(r: Router, args) -> tuple:
             if enc.lower() in ("none", "open", ""):
                 raise UsageError("the %s network is open (encryption %s): a password also needs an encryption, which "
                                  "this command does not set; nothing sent" % (BAND_NAME[n], enc or "none"))
-            pwd, pwd_shown = new_pw, "<new, from %s>" % args.password_file
+            pwd, pwd_shown = new_pw, pw_label
         else:
             if enc.lower() not in ("none", "open", "") and not pwd:
                 raise UsageError("the router does not report the %s password, so it cannot be kept: give "
@@ -463,9 +449,11 @@ def wifi_set(r: Router, args) -> tuple:
                          "channel selection may end" % (BAND_NAME[n], C._str(channel)))
         if C._str(bandwidth) == "":
             bandwidth = _live(w, "bandwidth")
-        vals = {"on": C._str(w.get("status")), "ssid": args.ssid if change and args.ssid is not None else
-                C._str(w.get("ssid")), "encryption": enc, "channel": C._str(channel), "bandwidth": C._str(bandwidth),
-                "hidden": ({"on": "1", "off": "0"}[args.hidden] if change and args.hidden else C._str(w.get("hidden"))),
+        onoff = {"on": "1", "off": "0"}
+        vals = {"on": onoff[change_of["radio"]] if change and change_of["radio"] else C._str(w.get("status")),
+                "ssid": change_of["ssid"] if change and change_of["ssid"] is not None else C._str(w.get("ssid")),
+                "encryption": enc, "channel": C._str(channel), "bandwidth": C._str(bandwidth),
+                "hidden": onoff[change_of["hidden"]] if change and change_of["hidden"] else C._str(w.get("hidden")),
                 "txpwr": C._str(w.get("txpwr")), "pwd": pwd}
         for k in WIFI_KEYS:
             form["%s%d" % (k, n)] = vals[k]
@@ -473,6 +461,147 @@ def wifi_set(r: Router, args) -> tuple:
     if not bsd:
         form["user_confirm"] = 0
         shown.append("user_confirm=0")
+    return form, shown
+
+
+def _radios_on(form: dict, radios: dict) -> dict:
+    """{band: "1"/"0"} each radio is set to by `form`; with band steering every radio follows band 1."""
+    return {n: form["on1"] if form["bsd"] else form["on%d" % n] for n in radios}
+
+
+def _wireless_backhaul(r: Router) -> list:
+    """Satellites that do not report a wired backhaul ("name (backhaul)"), from topo_graph (no login). A failed read
+    raises: whether a radio can go off depends on it."""
+    from .discover import _backhaul
+    nodes = C._topo_nodes(r.public("misystem/topo_graph"))
+    if not any(n["role"] == "main" for n in nodes):
+        raise RouterError("misystem/topo_graph returned no mesh tree")
+    return ["%s (%s)" % (n["name"] or n["ip"] or "?", _backhaul(n["link"], None) or "backhaul not reported")
+            for n in nodes if n["role"] == "satellite" and _backhaul(n["link"], None) != "wired"]
+
+
+def _wifi_post(r: Router, form: dict) -> dict:
+    """One set_all_wifi, and again with user_confirm=1 when the router asks to confirm a DFS wait (as the page does)."""
+    try:
+        rep = r.call("xqnetwork/set_all_wifi", form=form, timeout=WIFI_TIMEOUT)
+        res = {"answered": True, "cac_time": C._int(rep.get("cac_time"))}
+        if C._int(rep.get("need_confirm")) == 1 and "user_confirm" in form:
+            res["need_confirm"] = True
+            rep = r.call("xqnetwork/set_all_wifi", form=dict(form, user_confirm=1), timeout=WIFI_TIMEOUT)
+            res["cac_time"] = C._int(rep.get("cac_time"))
+    except Unreachable:
+        return {"answered": False}
+    return res
+
+
+SPLIT_WAIT = 120.0  # seconds to wait for the bands to come back split before the second request (Wi-Fi restart)
+
+
+def wifi_set(r: Router, args) -> tuple:
+    from . import setup
+    radio = getattr(args, "radio", None)
+    steer = getattr(args, "band_steering", None)
+    band = args.band or "all"
+    if args.ssid is None and args.password_file is None and args.hidden is None and radio is None and steer is None:
+        raise UsageError("wifi set needs --ssid, --password-file, --hidden, --radio or --band-steering")
+    if steer == "on" and (band != "all" or radio is not None):
+        raise UsageError("--band-steering on makes one network for every band: it does not go with --band or --radio")
+    if radio is not None and band == "all":
+        raise UsageError("--radio needs --band 2g or --band 5g (one radio at a time)")
+    if args.ssid is not None:
+        setup.check_ssid(args.ssid, "--ssid")
+    info = r.public("xqsystem/init_info")
+    new_pw = None
+    if args.password_file:
+        new_pw = setup.secret_file(args.password_file, "the Wi-Fi password file", 8, 63)
+        setup.check_wifi_password(new_pw, C._int(info.get("wifi_complexPwd")) == 1, "the Wi-Fi password")
+    ep = "xqnetwork/wifi_detail_all"
+    reply = r.call(ep)
+    radios = _radios(reply)
+    if C._int(reply.get("bsd")) not in (0, 1):
+        raise RouterError("%s reports no band steering state (bsd); the request depends on it; nothing sent" % ep)
+    old_bsd = C._int(reply.get("bsd")) == 1
+    bsd = old_bsd if steer is None else steer == "on"  # the band steering state this request sets
+    if bsd and band != "all":
+        raise UsageError("band steering is on (one network for 2.4 and 5 GHz): use --band all, or add "
+                         "--band-steering off to set one radio")
+    targets = sorted(radios) if band == "all" else [1] if band == "2g" else [n for n in radios if n >= 2]
+    change_of = {"radio": radio, "ssid": args.ssid, "hidden": args.hidden}
+    pw_label = "<new, from %s>" % args.password_file
+    notes = []
+    # splitting the bands and changing a band in the same request: RN06 2.0.61 split the bands but ignored on2=0 and
+    # renamed the 5 GHz network <name>_5G (seen live), so the split goes first and the change second
+    two_step = old_bsd and not bsd and (radio is not None or args.ssid is not None or new_pw is not None or
+                                        args.hidden is not None)
+    if old_bsd:  # under band steering every radio follows band 1: a follower's own status may be stale
+        radios = {n: dict(w, status=radios[1].get("status")) for n, w in radios.items()}
+    split_form, split_shown = None, None
+    if two_step:
+        try:
+            split_form, split_shown = _wifi_form(radios, False, [], dict.fromkeys(change_of), None, pw_label, [], ep)
+        except UsageError as e:
+            raise UsageError("the split goes first and sends every network back as it is, so: %s. Change the "
+                             "password without --band-steering first, then split" % str(e).replace("; nothing sent", "")
+                             if new_pw is not None else str(e))
+    form, shown = _wifi_form(radios, bsd, targets, change_of, new_pw, pw_label, notes, ep)
+    # nothing to change: say so and send nothing (every send drops every Wi-Fi client)
+    status = {n: C._str(radios[n].get("status")) for n in radios}
+    want_on = _radios_on(form, radios)
+    off_and_changed = [BAND_NAME[n] for n in targets if want_on[n] == "0"] if (
+        args.ssid is not None or new_pw is not None or args.hidden is not None) else []
+    if off_and_changed:
+        raise UsageError("the %s radio is (or goes) off: the router does not report an off radio's name, password or "
+                         "hidden flag, so a change to them could not be read back. Turn it on first, or change the "
+                         "radios that are on (--band 2g / --band 5g; an off radio keeps its old settings and uses them "
+                         "when it is turned back on); nothing sent" % "/".join(off_and_changed))
+    if bsd == old_bsd and new_pw is None and all(
+            (radio is None or want_on[n] == status[n]) and
+            (args.ssid is None or args.ssid == C._str(radios[n].get("ssid"))) and
+            (args.hidden is None or {"on": "1", "off": "0"}[args.hidden] == C._str(radios[n].get("hidden")))
+            for n in targets):
+        what = ", ".join(x for x in ("SSID %s" % args.ssid if args.ssid is not None else "",
+                                     "hidden %s" % args.hidden if args.hidden else "",
+                                     "radio %s" % radio if radio else "",
+                                     "band steering %s" % steer if steer else "") if x)
+        return (["the router already reports %s on the %s Wi-Fi; nothing sent" % (
+            what, "/".join(BAND_NAME[n] for n in targets))],
+            {"router": r.url, "plan": None, "applied": False, "verified": True}, 0)
+    if bsd and not old_bsd:
+        five = [n for n in radios if n >= 2]
+        notes.append("band steering on: one network for every band with the 2.4 GHz network's name, password, "
+                     "encryption, hidden flag and on/off (%s); the %s network%s %s disappear%s" % (
+                         "on" if form["on1"] == "1" else "off",
+                         "/".join(BAND_NAME[n] for n in five), "s" if len(five) > 1 else "",
+                         ", ".join(repr(C._str(radios[n].get("ssid"))) for n in five), "" if len(five) > 1 else "s"))
+        back_on = [BAND_NAME[n] for n in five if status[n] != form["on1"]]
+        if back_on:
+            notes.append("%s comes back %s with it" % ("/".join(back_on), "on" if form["on1"] == "1" else "off"))
+    if old_bsd and not bsd:
+        notes.append("band steering off: 2.4 and 5 GHz become separate networks, each with the name and password it "
+                     "reports now (RN06 2.0.61 renamed the 5 GHz one <name>_5G when it split)")
+    if two_step:
+        notes.append("two requests: the bands are split first, and the change goes once the router reports them "
+                     "split (up to %d s), built from what it reports then (a renamed 5 GHz network keeps the new "
+                     "name); every Wi-Fi client drops twice" % SPLIT_WAIT)
+    # never every radio off by accident; on purpose only from a wired host (--allow-no-wifi)
+    all_off = all(v == "0" for v in want_on.values())
+    turned_off = [n for n in radios if want_on[n] == "0" and status[n] != "0"]
+    if all_off and not getattr(args, "allow_no_wifi", False):
+        raise UsageError("this turns every Wi-Fi radio off (%s): only wired hosts would reach the router. If that is "
+                         "the aim, run it from a wired host with --allow-no-wifi; nothing sent" % ", ".join(
+                             "%s %s" % (BAND_NAME[n], "off" if want_on[n] == "0" else "on") for n in sorted(radios)))
+    if turned_off:
+        try:
+            wireless = _wireless_backhaul(r)
+        except RouterError as e:
+            if isinstance(e, (AuthRequired, Unreachable)):
+                raise
+            raise RouterError("could not read the mesh backhaul (misystem/topo_graph: %s): a satellite on a wireless "
+                              "backhaul can lose the main router when a radio goes off; nothing sent" % e)
+        if wireless:
+            raise UsageError("a satellite reaches the main router over Wi-Fi or does not report how: %s. Turning the "
+                             "%s radio off can cut it off; wire its backhaul first; nothing sent" % (
+                                 ", ".join(wireless), "/".join(BAND_NAME[n] for n in turned_off)))
     page_sets = _page_wifi_keys(r)
     refs = [s for s in page_sets if ("ssid2" in s) != bsd and (not bsd or "bsd" in s)]
     optional = set() if 3 in radios else {"%s3" % k for k in WIFI_KEYS}
@@ -491,17 +620,30 @@ def wifi_set(r: Router, args) -> tuple:
         if isinstance(e, (AuthRequired, Unreachable)):
             raise
     on_wifi = link is not None and link.rstrip("?") not in ("wired", "mesh")
+    wired = link == "wired"  # for every radio off: a wired client the router's own type map names, nothing less
+    if all_off and not wired:
+        raise UsageError("every Wi-Fi radio off needs a host the router lists as wired (this host: %s); nothing "
+                         "sent" % (link or "not in the device list"))
     if on_wifi and not args.from_wifi:
         raise UsageError("this host is on this router's Wi-Fi (%s, as the device list shows it): the change drops it "
                          "mid-way and the read-back fails. Run it from a wired host, or add --from-wifi; nothing "
                          "sent" % link)
     changes = ", ".join(x for x in ("SSID %s" % args.ssid if args.ssid is not None else "",
                                     "a new password" if new_pw is not None else "",
-                                    "hidden %s" % args.hidden if args.hidden else "") if x)
-    plan = {"unit": C._target(r),
-            "summary": "set %s on the %s Wi-Fi%s" % (changes, "/".join(BAND_NAME[n] for n in targets),
-                                                     " (band steering: one network)" if bsd else ""),
-            "requests": ["POST xqnetwork/set_all_wifi " + " ".join(shown)],
+                                    "hidden %s" % args.hidden if args.hidden else "",
+                                    "radio %s" % radio if radio else "") if x)
+    steer_text = {"on": "band steering on (one network for every band)",
+                  "off": "band steering off (separate 2.4 and 5 GHz networks)"}.get(steer if bsd != old_bsd else None)
+    summary = "; ".join(x for x in (("set %s on the %s Wi-Fi" % (changes, "/".join(BAND_NAME[n] for n in targets)))
+                                    if changes else "", steer_text) if x)
+    if all_off:
+        notes.append("EVERY Wi-Fi radio goes off (--allow-no-wifi): only wired hosts reach the router; turn one back "
+                     "on from a wired host with `wifi set --band 2g --radio on`")
+    plan = {"unit": C._target(r), "summary": summary,
+            "requests": (["POST xqnetwork/set_all_wifi " + " ".join(split_shown) + "   (1: split)",
+                          "POST xqnetwork/set_all_wifi " + " ".join(shown) + "   (2: the change, as reported after "
+                                                                             "the split)"] if two_step else
+                         ["POST xqnetwork/set_all_wifi " + " ".join(shown)]),
             "note": "WARNING: every Wi-Fi client of this router and of its mesh satellites drops and has to rejoin%s; "
                     "the Wi-Fi restarts (about a minute, longer on a DFS channel: when the router asks to confirm "
                     "that wait (need_confirm), the same request goes again with user_confirm=1, as the page does). "
@@ -511,46 +653,114 @@ def wifi_set(r: Router, args) -> tuple:
                         else "This host's link: %s" % (link or "not in the device list (unknown)"), WIFI_SOURCE,
                         "".join(". " + x for x in notes))}
     pw_changed = new_pw is not None
-    new_pw = None
     before = {C._str(w.get("ifname")): w for w in C._items(reply, "info", ep)}
     ours = [C._str(w.get("ifname")) for w in radios.values()]
+    sent = {"form": form, "radios": radios}  # what the read-back compares with (step 2's, after a split)
 
     def apply():
+        if not two_step:
+            return _wifi_post(r, form)
+        res = {"split": _wifi_post(r, split_form)}
+        print("xiaomi-router: the split was sent; waiting for the router to report it (up to %d s) before the "
+              "change" % SPLIT_WAIT, file=sys.stderr, flush=True)
+        deadline, last, fresh = time.monotonic() + SPLIT_WAIT, None, None
+        while True:  # wait until two reads in a row report the bands split and the same radios
+            try:
+                now = r.call(ep)
+                if C._int(now.get("bsd")) == 0:
+                    snap = _radios(now)
+                    key = {n: (C._str(w.get("ssid")), C._str(w.get("status"))) for n, w in snap.items()}
+                    if last == key:
+                        fresh = snap
+                        break
+                    last = key
+                else:
+                    last = None
+            except RouterError as e:
+                if isinstance(e, AuthRequired):
+                    raise
+            if time.monotonic() >= deadline:
+                raise RouterError("the bands did not come back split within %d s; the change was not sent" % SPLIT_WAIT)
+            time.sleep(C.POLL)
+        if set(fresh) != set(radios):
+            raise RouterError("the split was sent; the change was not: the router lists other radios now (%s, before "
+                              "%s)" % ("/".join(BAND_NAME[n] for n in sorted(fresh)),
+                                       "/".join(BAND_NAME[n] for n in sorted(radios))))
         try:
-            rep = r.call("xqnetwork/set_all_wifi", form=form, timeout=WIFI_TIMEOUT)
-            res = {"answered": True, "cac_time": C._int(rep.get("cac_time"))}
-            if C._int(rep.get("need_confirm")) == 1 and "user_confirm" in form:
-                res["need_confirm"] = True
-                rep = r.call("xqnetwork/set_all_wifi", form=dict(form, user_confirm=1), timeout=WIFI_TIMEOUT)
-                res["cac_time"] = C._int(rep.get("cac_time"))
-        except Unreachable:
-            return {"answered": False}
+            form2, _ = _wifi_form(fresh, False, targets, change_of, new_pw, pw_label, [], ep)
+        except RouterError as e:
+            raise RouterError("the split was sent; the change was not: %s" % str(e).replace("; nothing sent", ""))
+        # the guards again, on what request 2 would do now (the router may report other radios on or off after it)
+        on2 = _radios_on(form2, fresh)
+        if all(v == "0" for v in on2.values()) and not (getattr(args, "allow_no_wifi", False) and wired):
+            raise RouterError("the split was sent; the change was not: after the split it would turn every Wi-Fi radio "
+                              "off (%s)" % ", ".join("%s %s" % (BAND_NAME[n], "off" if on2[n] == "0" else "on")
+                                                     for n in sorted(fresh)))
+        newly_off = [n for n in fresh if on2[n] == "0" and C._str(fresh[n].get("status")) != "0" and
+                     n not in turned_off]
+        if newly_off:
+            try:
+                wl = _wireless_backhaul(r)
+            except RouterError as e:
+                if isinstance(e, AuthRequired):
+                    raise
+                raise RouterError("the split was sent; the change was not: the mesh backhaul could not be read (%s)" % e)
+            if wl:
+                raise RouterError("the split was sent; the change was not: it would now turn the %s radio off and a "
+                                  "satellite does not report a wired backhaul: %s" % (
+                                      "/".join(BAND_NAME[n] for n in newly_off), ", ".join(wl)))
+        sent.update(form=form2, radios=fresh)
+        res["change"] = _wifi_post(r, form2)
         return res
 
     def read():
-        by = {C._str(w.get("ifname")): w for w in C._items(r.call(ep), "info", ep)}
-        bad = []
-        for n in sorted(radios):
-            w, k = by.get(C._str(radios[n].get("ifname"))) or {}, str(1 if bsd else n)
-            want = {"ssid": form["ssid" + k], "hidden": form["hidden" + k], "password": form["pwd" + k]}
-            if not bsd or n == 1:  # with band steering the other radios follow band 1's name, password, hidden flag
-                want.update(encryption=form["encryption" + k], status=form["on" + k])
+        f, rad = sent["form"], sent["radios"]
+        now = r.call(ep)
+        renamed = [n for n in rad if n >= 2 and C._str(rad[n].get("ssid")) != C._str(radios[n].get("ssid")) and
+                   not (n in targets and args.ssid is not None)]  # a name this command sets is not the router's
+        by = {C._str(w.get("ifname")): w for w in C._items(now, "info", ep)}
+        bad, notes_rb = [] if C._int(now.get("bsd")) == f["bsd"] else [
+            "band steering is %s, not %s" % (C._str(now.get("bsd")) or "-", f["bsd"])], []
+        for n in sorted(rad):
+            w, k = by.get(C._str(rad[n].get("ifname"))), str(1 if f["bsd"] else n)
+            want_status = f["on" + k]
+            if w is None:
+                if want_status == "0":  # a radio turned off may drop out of the list
+                    notes_rb.append("%s not listed (off)" % BAND_NAME[n])
+                    continue
+                bad.append("%s is not listed" % BAND_NAME[n])
+                continue
+            want = {"status": want_status}  # with band steering every radio follows band 1's on/off too
+            if want_status == "1":  # an off radio may report anything for the rest
+                want.update(ssid=f["ssid" + k], hidden=f["hidden" + k], password=f["pwd" + k])
+                if not f["bsd"] or n == 1:
+                    want["encryption"] = f["encryption" + k]
             for key, v in want.items():
-                if C._str(w.get(key)) != C._str(v):
+                got = C._str(w.get(key))
+                if key == "ssid" and n >= 2 and old_bsd and not f["bsd"] and got == C._str(v) + "_5G":
+                    notes_rb.append("the router renamed the %s network %s when it split" % (BAND_NAME[n], got))
+                    continue
+                if got != C._str(v):
                     bad.append("%s %s" % (BAND_NAME[n], "password differs" if key == "password" else
                                           "%s is %s, not %s" % (key, C._str(w.get(key)) or "-", C._str(v))))
         for name, w in before.items():  # the guest network and anything else this call does not set: unchanged
             if name not in ours and any(C._str(w.get(x)) != C._str((by.get(name) or {}).get(x))
                                         for x in ("ssid", "password", "encryption", "status", "hidden")):
                 bad.append("%s changed too" % (name or "a network"))
+        notes_rb += ["the %s network is now %s (renamed by the router on the split)" % (
+            BAND_NAME[n], C._str(rad[n].get("ssid"))) for n in renamed]
         if bad:
             return False, "the router reports: " + "; ".join(bad)
-        return True, "the router reports %s on %s; other networks unchanged" % (
-            ", ".join(x for x in ("SSID %s" % args.ssid if args.ssid is not None else "",
-                                  "the new password (not shown)" if pw_changed else "",
-                                  "hidden %s" % args.hidden if args.hidden else "") if x),
-            "/".join(BAND_NAME[n] for n in targets))
-    return C._write(args, plan, apply, lambda: C._settled(read, True))
+        done = ", ".join(x for x in ("SSID %s" % args.ssid if args.ssid is not None else "",
+                                     "the new password (not shown)" if pw_changed else "",
+                                     "hidden %s" % args.hidden if args.hidden else "",
+                                     "radio %s" % radio if radio else "") if x)
+        parts = (["%s on %s" % (done, "/".join(BAND_NAME[n] for n in targets))] if done else []) + \
+            ([steer_text] if steer_text else [])
+        return True, "the router reports %s; other networks unchanged%s" % (
+            "; ".join(parts), "".join("; " + x for x in notes_rb))
+    hint = "check with `xiaomi-router wifi`; do not send it again before reading it"
+    return C._write(args, plan, apply, lambda: C._settled(read, True, hint=hint, wait=SPLIT_WAIT))
 
 
 # --- admin password (plan only) ------------------------------------------------------------------------------------------

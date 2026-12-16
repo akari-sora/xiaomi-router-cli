@@ -542,7 +542,8 @@ def audit(r, args) -> tuple:
 def _watch(r, args, url: str) -> tuple:
     """Run the audit every --watch seconds until interrupted (exit 130); one line per run (JSON with --json). A failed
     run or post is reported on stderr and tried again next time; an expired session ends it (exit 4: it never logs in
-    again by itself). The first run fails fast (a wrong router or URL is an error, not something to wait for)."""
+    again by itself). The first run fails fast (a wrong router is an error, not something to wait for); a wrong URL
+    shows only when a post is due, and is then retried like any failed post."""
     first = True
     while True:
         try:

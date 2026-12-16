@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 tests="login_check offline_check mcp_check demo_check setup_check identify_check crypt_check features_check
-  netid_check review042_check audit_check"
+  netid_check review042_check audit_check track_check"
 pys=(python3)
 if command -v uv >/dev/null 2>&1 && py38=$(uv python find 3.8 2>/dev/null) && [ -n "$py38" ]; then
   pys+=("$py38")

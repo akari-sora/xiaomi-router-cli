@@ -87,7 +87,7 @@ tools = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}
 reads = {"status", "mesh", "credentials_status", "devices", "wan", "wifi", "portfwd_list", "dhcp_list", "upnp_status",
          "endpoints", "mesh_clients", "watch", "endpoints_grep", "lan", "mode", "routers_list", "init_status", "mesh_scan", "candidates", "nearby", "whois", "ports", "topology",
          "units", "where", "label_list", "api_get", "firmware_check", "led_status", "block_list", "bandwidth",
-         "qos_status", "oui_lookup", "listen", "scan", "modem", "wan_port_get", "audit"}
+         "qos_status", "oui_lookup", "listen", "scan", "modem", "wan_port_get", "audit", "track", "probe"}
 writes = {"portfwd_add", "portfwd_rm", "portfwd_apply", "dhcp_add", "dhcp_rm", "upnp_set", "reboot", "mesh_add",
           "wan_static", "lan_set", "label_set", "label_rm", "diag_export", "led_set", "block", "unblock", "wifi_set",
           "admin_password_set", "config_backup", "bandwidth_test", "oui_update", "wan_port_set"}
@@ -124,6 +124,26 @@ res, err = call("watch", {"target": "nas", "timeout": 171})
 assert res is None and "out of range" in err["message"]
 res, err = call("watch", {"target": "-x"})
 assert res is None and "does not start with '-'" in err["message"]
+# wifi_set: radio / band_steering / allow_no_wifi reach the CLI (plan only without confirm); enums enforced
+res, err = call("wifi_set", {"band": "5g", "radio": "off", "band_steering": "off"})
+assert res is not None and "--radio" not in json.dumps(err or {}), (res, err)
+for bad in ({"radio": "maybe"}, {"band_steering": "auto"}, {"allow_no_wifi": "yes"}):
+    res, err = call("wifi_set", bad)
+    assert res is None and err, bad
+assert mcp.TOOLS["wifi_set"][3]({"band": "2g", "radio": "off", "allow_no_wifi": True}) == [
+    "wifi", "set", "--band", "2g", "--radio", "off", "--allow-no-wifi", "--dry-run"]
+# track: bounded, read-only; targets comma-separated and never an option; probe needs root (the sudo command back)
+res, err = call("track", {"targets": "nas,192.168.31.30", "seconds": 10, "every": 10})
+d = json.loads(res["content"][0]["text"])
+assert res["_meta"]["exit_code"] == 0 and [x["name"] for x in d["devices"]] == ["nas", "Owner phone"], d
+for bad in ({"targets": "nas", "seconds": 151}, {"targets": "-x"}, {"targets": "nas,-x"}, {"targets": "a b"},
+            {"targets": ",".join("d%d" % i for i in range(9))}):
+    res, err = call("track", bad)
+    assert res is None and err, bad
+res, err = call("probe", {"ip": "192.168.31.30", "seconds": 10})
+assert res["isError"] and res["_meta"]["exit_code"] == 2 and "sudo" in res["content"][0]["text"], res
+res, err = call("probe", {"ip": "-x"})
+assert res is None and "wrong form" in err["message"]
 res, err = call("endpoints_grep", {"page": "home", "grep": "devicelist", "context": 1})
 tok = open(client.stok_path(fake.url)).read().strip()
 assert res["_meta"]["exit_code"] == 0 and tok not in res["content"][0]["text"] and "stok=***" in res["content"][0]["text"]

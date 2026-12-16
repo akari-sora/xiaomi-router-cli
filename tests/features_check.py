@@ -8,9 +8,9 @@ import sys
 
 import _env
 from _env import run
-from fakerouter import PASSWORD, PPPOE_SECRET, WIFI_SECRET, FakeRouter
+from fakerouter import CALLER_MAC, PASSWORD, PPPOE_SECRET, WIFI_SECRET, FakeRouter
 
-from xiaomi_router import admin, client
+from xiaomi_router import admin, client, commands
 
 SECRETS = (WIFI_SECRET, PPPOE_SECRET, "TEST-SN-0001", "00000/TEST00000", "ROMTOKEN-SENTINEL", PASSWORD)
 
@@ -223,6 +223,192 @@ assert form == {"bsd": "1", "on1": "1", "ssid1": "Office_Demo", "encryption1": "
                 "bandwidth1": "0", "hidden1": "0", "txpwr1": "max", "pwd1": WIFI_SECRET}, form  # the password kept
 assert [w["ssid"] for w in F.wifi[:2]] == ["Office_Demo"] * 2 and F.wifi[2]["ssid"] == "Xiaomi_TEST_Guest"
 assert run(R + ["wifi", "set", "--band", "2g", "--ssid", "X_Demo", "--yes"])[0] == 2  # band steering: all only
+# --radio / --band-steering: refusals first, nothing sent
+n = len(F.writes())
+rc, out, err = run(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--yes"])
+assert rc == 2 and "band steering is on" in err and "--band-steering off" in err, err
+rc, out, err = run(R + ["wifi", "set", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 2 and "--radio needs --band 2g or --band 5g" in err, err
+rc, out, err = run(R + ["wifi", "set", "--band", "5g", "--radio", "on", "--band-steering", "on", "--yes"])
+assert rc == 2 and "does not go with --band or --radio" in err, err
+# a satellite on a wireless backhaul (the fake's mesh_node_0001): no radio goes off
+rc, out, err = run(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 2 and "mesh_node_0001 (wireless)" in err and "wire its backhaul" in err, err
+assert len(F.writes()) == n
+F.leaves = False  # no satellites from here on
+# 5 GHz with values of its own under band steering: sent back as band 2's own, never copied from band 1 (T1)
+F.wifi[1].update(ssid="Five_Demo", channel="149", bandwidth="160", hidden="1", txpwr="mid", password="Five-Secret-9",
+                 encryption="psk2")
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--dry-run"])
+assert rc == 0 and len(F.writes()) == n and len(d["plan"]["requests"]) == 2, d
+split, change = d["plan"]["requests"]
+assert "bsd=0" in split and "on1=1" in split and "on2=1" in split and "(1: split)" in split, split  # nothing else
+for kv in ("bsd=0", "on1=1", "ssid1=Office_Demo", "on2=0", "ssid2=Five_Demo", "encryption2=psk2", "channel2=149",
+           "bandwidth2=160", "hidden2=1", "txpwr2=mid", "pwd2=<kept as the router reports it>", "user_confirm=0"):
+    assert kv in change, (kv, change)
+assert "two requests" in d["plan"]["note"] and "_5G" in d["plan"]["note"] and "band steering off" in d["plan"]["summary"]
+clean(out, err)
+assert "Five-Secret-9" not in out + err
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 0 and d["verified"] and "radio off on 5G" in d["check"] and "band steering off" in d["check"], d
+f1, f2 = F.wifi_forms[-2:]
+assert f1["bsd"] == "0" and f1["on2"] == "1" and f1["ssid2"] == "Five_Demo", f1
+assert f2["bsd"] == "0" and f2["on1"] == "1" and f2["on2"] == "0" and f2["user_confirm"] == "0", f2
+assert f2["ssid2"] == "Five_Demo" and f2["pwd2"] == "Five-Secret-9" and f2["channel2"] == "149" and f2["txpwr2"] == "mid"
+assert F.bsd == 0 and F.wifi[0]["status"] == "1" and F.wifi[1]["status"] == "0"
+assert F.wifi[2]["ssid"] == "Xiaomi_TEST_Guest" and F.wifi[2]["status"] == "0"  # the guest network untouched (T2)
+clean(out, err)
+assert "Five-Secret-9" not in out + err
+# the same again: nothing to change, nothing sent (every send drops every client)
+n = len(F.writes())
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--yes"])
+assert rc == 0 and d["plan"] is None and d["applied"] is False and len(F.writes()) == n, d
+rc, out, err = run(R + ["wifi", "set", "--band-steering", "off", "--yes"])
+assert rc == 0 and "already reports band steering off" in out and "nothing sent" in out and len(F.writes()) == n, out
+# every radio off: refused; with --allow-no-wifi only from a host the router lists as wired
+rc, out, err = run(R + ["wifi", "set", "--band", "2g", "--radio", "off", "--yes"])
+assert rc == 2 and "turns every Wi-Fi radio off" in err and "--allow-no-wifi" in err and len(F.writes()) == n, err
+rc, out, err = run(R + ["wifi", "set", "--band", "2g", "--radio", "off", "--allow-no-wifi", "--from-wifi", "--yes"])
+assert rc == 2 and "needs a host the router lists as wired" in err and len(F.writes()) == n, err  # caller not listed
+F.caller = "02:00:00:00:00:20"  # nas, wired
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "2g", "--radio", "off", "--allow-no-wifi", "--dry-run"])
+assert rc == 0 and "EVERY Wi-Fi radio goes off" in d["plan"]["note"] and "on1=0" in d["plan"]["requests"][0], d
+F.caller = CALLER_MAC
+# 2.4 GHz off and a merge: under band steering every radio follows band 1, so that is every radio off too
+F.wifi[0]["status"], F.wifi[1]["status"] = "0", "1"
+rc, out, err = run(R + ["wifi", "set", "--band-steering", "on", "--yes"])
+assert rc == 2 and "turns every Wi-Fi radio off" in err and len(F.writes()) == n, err
+F.wifi[0]["status"], F.wifi[1]["status"] = "1", "0"
+# a write that does not take: the read-back names the radio and `applied` stays true (T3)
+F.noop_writes = True
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "on", "--yes"])
+assert rc == 1 and d["applied"] and d["verified"] is False and "5G status is 0, not 1" in d["check"], d
+F.noop_writes = False
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "on", "--yes"])  # bands separate: one request
+assert rc == 0 and d["verified"] and len(d["plan"]["requests"]) == 1 and F.wifi[1]["status"] == "1", d
+# something else changed by the same request (the guest network): not verified (T2)
+orig = F.ep_xqnetwork_set_all_wifi
+
+
+def touch_guest(p):
+    out = orig(p)
+    F.wifi[2]["ssid"] = "Guest_Changed"
+    return out
+
+
+F.ep_xqnetwork_set_all_wifi = touch_guest
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "2g", "--hidden", "on", "--yes"])
+assert rc == 1 and d["applied"] and d["verified"] is False and "wl14 changed too" in d["check"], d
+del F.ep_xqnetwork_set_all_wifi
+F.wifi[2]["ssid"] = "Xiaomi_TEST_Guest"
+assert jj(R + ["wifi", "set", "--band", "2g", "--hidden", "off", "--yes"])[1]["verified"]
+assert jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--yes"])[1]["verified"]
+# a merge with 5 GHz off: the plan says the 2.4 GHz network wins and 5 GHz comes back on with it (T4)
+rc, d, out, err = jj(R + ["wifi", "set", "--band-steering", "on", "--dry-run"])
+note = d["plan"]["note"]
+assert "'Five_Demo' disappears" in note and "5G comes back on with it" in note and "on/off (on)" in note, note
+rc, d, out, err = jj(R + ["wifi", "set", "--band-steering", "on", "--yes"])
+assert rc == 0 and d["verified"] and F.bsd == 1 and F.wifi_forms[-1]["bsd"] == "1" and "on2" not in F.wifi_forms[-1]
+assert F.wifi[1]["ssid"] == "Office_Demo" and F.wifi[1]["status"] == "1" and F.wifi[1]["password"] == WIFI_SECRET
+clean(out, err)
+# a split that never takes: the change is not sent, and the report says the split went out (applied)
+saved_wait, admin.SPLIT_WAIT = admin.SPLIT_WAIT, 0.3
+F.noop_writes = True
+k = len(F.wifi_forms)
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 1 and d["applied"] and d["verified"] is False and "did not come back split" in d["error"], d
+assert "the change was not sent" in d["error"] and len(F.wifi_forms) == k + 1, d
+F.noop_writes, admin.SPLIT_WAIT = False, saved_wait
+# firmware that renames 5 GHz <name>_5G on a split and ignores on2 there (seen live): the two-step path still turns it
+# off, keeping the new name; a plain split reads back with the rename named, not as a failure
+F.rename_on_split = True
+F.bsd, F.wifi[1]["status"] = 1, "1"
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 0 and d["verified"] and F.wifi[1]["ssid"] == "Office_Demo_5G" and F.wifi[1]["status"] == "0", (d, err)
+assert F.wifi_forms[-1]["ssid2"] == "Office_Demo_5G" and "renamed by the router" in d["check"], d
+assert "waiting for the router to report it" in err, err
+F.bsd, F.wifi[1]["status"], F.wifi[1]["ssid"] = 1, "1", "Office_Demo"
+rc, d, out, err = jj(R + ["wifi", "set", "--band-steering", "off", "--yes"])
+assert rc == 0 and d["verified"] and "renamed the 5G network Office_Demo_5G when it split" in d["check"], d
+F.rename_on_split = False
+F.wifi[1]["ssid"] = "Office_Demo"
+# a name, password or hidden change on a radio that is or goes off cannot be read back: refused (M1)
+n = len(F.writes())
+rc, out, err = run(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--ssid", "Renamed_Demo", "--yes"])
+assert rc == 2 and "could not be read back" in err and len(F.writes()) == n, err
+F.wifi[1]["status"] = "0"
+rc, out, err = run(R + ["wifi", "set", "--band", "5g", "--hidden", "on", "--yes"])
+assert rc == 2 and "5G radio is (or goes) off" in err and len(F.writes()) == n, err
+F.wifi[1]["status"] = "1"
+# request 2 is checked again after the split: here 5 GHz reports off afterwards, so 2.4 off would leave no radio (M2)
+F.bsd = 1
+orig = F.ep_xqnetwork_set_all_wifi
+
+
+def five_off_after_split(p):
+    out = orig(p)
+    if p.get("bsd") == "0" and p.get("on1") == "1":
+        F.wifi[1]["status"] = "0"
+    return out
+
+
+F.ep_xqnetwork_set_all_wifi = five_off_after_split
+k = len(F.wifi_forms)
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "2g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 1 and d["applied"] and d["verified"] is False and "the change was not" in d["error"], d
+assert "every Wi-Fi radio off" in d["error"] and "nothing sent" not in d["error"] and len(F.wifi_forms) == k + 1, d
+del F.ep_xqnetwork_set_all_wifi
+# request 2 cannot be built (a password the page would decode turns up after the split): reported, never "nothing sent"
+F.bsd, F.wifi[0]["status"], F.wifi[1]["status"] = 1, "1", "1"
+
+
+def bad_pw_after_split(p):
+    out = orig(p)
+    if p.get("bsd") == "0":
+        F.wifi[1]["password"] = "a&b-demo-pw"
+    return out
+
+
+F.ep_xqnetwork_set_all_wifi = bad_pw_after_split
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "5g", "--radio", "off", "--band-steering", "off", "--yes"])
+assert rc == 1 and d["applied"] and "the split was sent; the change was not" in d["error"], d
+assert "nothing sent" not in d["error"] and "a&b" not in out + err, d
+del F.ep_xqnetwork_set_all_wifi
+F.wifi[1]["password"] = WIFI_SECRET
+# Ctrl-C after the request went out: APPLIED PARTLY, applied true, exit 130 (never silence)
+orig_post = admin._wifi_post
+
+
+def post_then_interrupt(r, form):
+    orig_post(r, form)
+    raise KeyboardInterrupt
+
+
+admin._wifi_post = post_then_interrupt
+rc, d, out, err = jj(R + ["wifi", "set", "--band", "2g", "--hidden", "on", "--yes"])
+admin._wifi_post = orig_post
+assert rc == 130 and d["applied"] and d["verified"] is False and "interrupted after request(s) went out" in d["error"], d
+assert jj(R + ["wifi", "set", "--band", "2g", "--hidden", "off", "--yes"])[1]["verified"]
+# the read-back waits out HTTP 5xx too, and its hint fits the command
+calls = []
+
+
+def flaky():
+    calls.append(1)
+    if len(calls) == 1:
+        raise client.NotReady("xqnetwork/wifi_detail_all: HTTP 502")
+    return True, "ok"
+
+
+assert commands._settled(flaky, True) == (True, "ok") and len(calls) == 2
+
+
+def down():
+    raise client.NotReady("xqnetwork/wifi_detail_all: HTTP 502")
+
+
+ok, detail = commands._settled(down, True, hint="check with `xiaomi-router wifi`", wait=0.05)
+assert ok is False and detail.endswith("check with `xiaomi-router wifi`") and "portfwd" not in detail, detail
 # separate bands (bsd 0): only the 2.4 GHz network changes; 5 GHz is sent as the router reports it
 F.bsd = 0
 rc, d, out, err = jj(R + ["wifi", "set", "--band", "2g", "--ssid", "Office_24", "--hidden", "on", "--yes"])
@@ -255,7 +441,7 @@ assert rc == 2 and "this host is on this router's Wi-Fi (5G" in err and len(F.wr
 rc, d, out, err = jj(R + ["wifi", "set", "--ssid", "Office_Demo", "--from-wifi", "--yes"])
 assert rc == 0 and "expect to lose the connection" in d["plan"]["note"]
 F.caller = "02:00:00:00:00:20"  # nas, wired
-assert "This host's link: wired" in jj(R + ["wifi", "set", "--ssid", "Office_Demo", "--dry-run"])[1]["plan"]["note"]
+assert "This host's link: wired" in jj(R + ["wifi", "set", "--ssid", "Office_Wired", "--dry-run"])[1]["plan"]["note"]
 # the router's page builds the request with a field this command does not fill: refused, nothing sent
 saved = F.pages["setting/wifi"]
 F.pages["setting/wifi"] = saved.replace("user_confirm: 0", "txbf1: txbf1,\n user_confirm: 0")
@@ -265,6 +451,37 @@ assert rc == 1 and "txbf1" in err and "nothing was sent" in err and len(F.writes
 F.pages["setting/wifi"] = "<script>$.get('/cgi-bin/luci/;stok=%(stok)s/api/xqnetwork/wifi_detail_all')</script>"
 rc, out, err = run(R + ["wifi", "set", "--ssid", "Office_X", "--yes"])
 assert rc == 1 and "does not use xqnetwork/set_all_wifi" in err and len(F.writes()) == n
+F.pages["setting/wifi"] = saved
+# the real Wi-Fi page embeds every network's password in its inline `wifiinfo` JSON: `endpoints --grep` masks it,
+# keeps an endpoint path under a password-named key, and leaves unquoted page code (pwd1: pwd1) as it is
+F.pages["setting/wifi"] = saved + (
+    "\n<script>var wifiinfo = [{\"ifname\":\"wl1\",\"encryption\":\"psk2\",\"password\":\"%s\",\"pwd5g\":'%s',"
+    "\"kickthreshold\":\"0\"}];\nvar urls = {setPassword: '/cgi-bin/luci/;stok=%%(stok)s/api/xqsystem/set_name_password',"
+    " emptyPwd: \"\"};</script>" % (WIFI_SECRET, WIFI_SECRET))
+rc, d, out, err = jj(R + ["endpoints", "--grep", "wifiinfo|setPassword|pwd1", "setting/wifi"])
+text = json.dumps(d)
+assert rc == 0 and WIFI_SECRET not in text and '"password\\":\\"***\\"' in text and "pwd5g\\\":'***'" in text, text
+assert "api/xqsystem/set_name_password" in text and "pwd1: pwd1" in text and "emptyPwd: \\\"\\\"" in text, text
+rc, out, err = run(R + ["endpoints", "--grep", "wifiinfo", "--chars", "2000", "setting/wifi"])
+assert rc == 0 and WIFI_SECRET not in out + err and '"password":"***"' in out, out
+rc, d, out, err = jj(R + ["endpoints", "setting/wifi"])
+assert rc == 0 and WIFI_SECRET not in out + err and "xqsystem/set_name_password" in out, out
+assert commands.mask('{"psk":"x\\"y","token":"t","pass":"","ssid":"Demo"}') == \
+    '{"psk":"***","token":"***","pass":"","ssid":"Demo"}'
+# every quote shape page code uses; endpoint paths stay (the listing needs them), a password with /api/ in it does not
+for raw, want in (('"{\\"password\\":\\"x3\\"}"', '"{\\"password\\":\\"***\\"}"'),
+                  ('&quot;password&quot;:&quot;x4&quot;', '&quot;password&quot;:&quot;***&quot;'),
+                  ('pwd5g: `x5`', 'pwd5g: `***`'), ('{"wifi-password":"x6"}', '{"wifi-password":"***"}'),
+                  ("wpa_key: 'x7'", "wpa_key: '***'"), ("wifiKey: 'x8'", "wifiKey: '***'"),
+                  ('{"wpakey":"x9","wepkey1":"x10"}', '{"wpakey":"***","wepkey1":"***"}'),
+                  ('"password":"ab/api/cd"', '"password":"***"'), ('"hotkey":"ctrl"', '"hotkey":"ctrl"'),
+                  ("{monkey: 'banana'}", "{monkey: 'banana'}"),
+                  ("getToken: '/api/xqsystem/token'", "getToken: '/api/xqsystem/token'"),
+                  ('var pwdApi = "/api/xqsystem/set_name_password"', 'var pwdApi = "/api/xqsystem/set_name_password"'),
+                  ("setPassword: '/cgi-bin/luci/;stok=abc/api/xqsystem/set_name_password'",
+                   "setPassword: '/cgi-bin/luci/;stok=***/api/xqsystem/set_name_password'")):
+    assert commands.mask(raw) == want, (raw, commands.mask(raw))
+
 F.pages["setting/wifi"] = saved
 # a current password the page would decode first, an open network, an unknown radio layout: refused
 F.wifi[0]["password"] = "a&amp;b-demo-pw"
